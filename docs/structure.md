@@ -1,0 +1,211 @@
+# DualGuard: Repository & Directory Structure
+
+```
+dualguard/
+├── .gitignore
+├── Makefile
+├── README.md
+├── go.mod
+├── go.sum
+│
+├── benchmarks/
+│   ├── latency_test.go
+│   └── throughput_test.go
+│
+├── chaos/
+│   ├── auditor/
+│   │   ├── consistency_checker.go
+│   │   └── report.go
+│   ├── harness/
+│   │   ├── kafka_inspector.go
+│   │   ├── process.go
+│   │   └── toxiproxy.go
+│   ├── results/
+│   │   └── .gitkeep
+│   └── scenarios/
+│       ├── broker_unavailable_test.go
+│       ├── crash_after_db_write_test.go
+│       ├── duplicate_delivery_test.go
+│       ├── network_partition_test.go
+│       └── relay_crash_recovery_test.go
+│
+├── demo/
+│   ├── naive/
+│   │   └── main.go
+│   ├── order-service/
+│   │   ├── handler.go
+│   │   ├── main.go
+│   │   └── model.go
+│   └── shipping-service/
+│       ├── handler.go
+│       ├── main.go
+│       └── model.go
+│
+├── deployments/
+│   ├── docker-compose.yml
+│   ├── grafana/
+│   │   ├── dashboards/
+│   │   │   ├── chaos-test.json
+│   │   │   └── consistency.json
+│   │   └── provisioning/
+│   │       ├── dashboards/
+│   │       │   └── default.yml
+│   │       └── datasources/
+│   │           └── default.yml
+│   └── prometheus/
+│       └── prometheus.yml
+│
+├── docs/
+│   ├── intro.md
+│   ├── prd.md
+│   ├── roadmap.md
+│   ├── scalability.md
+│   ├── structure.md
+│   ├── tech-stack.md
+│   └── phases/
+│       ├── explanation/
+│       │   ├── phase-1.md
+│       │   ├── phase-2.md
+│       │   ├── phase-3.md
+│       │   ├── phase-4.md
+│       │   ├── phase-5.md
+│       │   └── phase-6.md
+│       ├── phase-1-outbox-writer.md
+│       ├── phase-2-relay-engine.md
+│       ├── phase-3-idempotent-consumer.md
+│       ├── phase-4-reference-apps.md
+│       ├── phase-5-chaos-auditor.md
+│       ├── phase-6-telemetry-benchmarks.md
+│       └── plans/
+│           ├── phase-1-plan.md
+│           └── phase-2-plan.md
+│
+├── internal/
+│   ├── relay/
+│   │   ├── cleaner.go
+│   │   ├── marker.go
+│   │   ├── poller.go
+│   │   └── publisher.go
+│   └── telemetry/
+│       ├── metrics.go
+│       └── tracing.go
+│
+└── pkg/
+    ├── consumer/
+    │   ├── dedup_store.go
+    │   ├── handler.go
+    │   └── idempotent.go
+    ├── event/
+    │   ├── envelope.go
+    │   └── serializer.go
+    └── outbox/
+        ├── migrations/
+        │   ├── 000001_create_outbox_table.down.sql
+        │   └── 000001_create_outbox_table.up.sql
+        ├── options.go
+        ├── writer.go
+        ├── writer_integration_test.go
+        └── writer_unit_test.go
+```
+
+---
+
+## Component Breakdown & File Types
+
+### Root Configuration
+| File | Type | Purpose |
+|---|---|---|
+| `go.mod` / `go.sum` | Go Module Metadata | Dependency tree tracking (`pgx`, `kafka-go`, Toxiproxy client, OTel). |
+| `Makefile` | Build Automation | One-command orchestration (`make up`, `make chaos`, `make bench`, `make audit`). |
+| `README.md` | Markdown Documentation | Project overview, visual audit results, setup quickstart. |
+| `.gitignore` | Git Config | Ignores local bin outputs, test cache, and transient benchmark files. |
+
+---
+
+### `pkg/` — Public Reusable Library
+Exported packages designed for external import.
+
+| Path | Type | Purpose |
+|---|---|---|
+| `pkg/event/envelope.go` | Go Source | Defines the canonical `event.Envelope` (UUIDv7, aggregate metadata, headers). |
+| `pkg/event/serializer.go` | Go Source | Payload serialization interfaces and JSON encoder/decoder. |
+| `pkg/outbox/writer.go` | Go Source | Atomic outbox enlistment API (`WithTransaction` and `Enqueue` via `pgx.Tx`). |
+| `pkg/outbox/options.go` | Go Source | Configuration types (table name, batch limits, poll timeouts). |
+| `pkg/outbox/writer_unit_test.go` | Go Source | Fast unit tests checking validation, defaults, and guard conditions (no Docker). |
+| `pkg/outbox/writer_integration_test.go` | Go Source (`//go:build integration`) | Containerized PostgreSQL integration tests proving atomic commit and rollback. |
+| `pkg/outbox/migrations/*.sql` | Raw SQL | Versioned DDL migrations defining `outbox_events` and index optimization. |
+| `pkg/consumer/idempotent.go` | Go Source | Kafka consumer loop with automated deduplication interception. |
+| `pkg/consumer/dedup_store.go` | Go Source | PostgreSQL-backed deduplication store interface and implementation. |
+| `pkg/consumer/handler.go` | Go Source | User business logic handler function signature. |
+
+---
+
+### `internal/` — Core Engine & Telemetry
+Private runtime logic for background processes.
+
+| Path | Type | Purpose |
+|---|---|---|
+| `internal/relay/poller.go` | Go Source | Non-blocking batch polling loop using `SELECT ... FOR UPDATE SKIP LOCKED`. |
+| `internal/relay/publisher.go` | Go Source | Kafka batch dispatcher with partition key assignment and retry backoff. |
+| `internal/relay/marker.go` | Go Source | Updates outbox row state to `PUBLISHED` upon broker ACK. |
+| `internal/relay/cleaner.go` | Go Source | Background sweeper that purges processed outbox records to avoid table bloat. |
+| `internal/telemetry/tracing.go` | Go Source | OpenTelemetry TracerProvider setup and W3C trace context extraction/injection. |
+| `internal/telemetry/metrics.go` | Go Source | Prometheus metric collectors (`outbox_lag`, `publish_latency`, `dedup_hits`). |
+
+---
+
+### `demo/` — Reference Applications
+Minimal test fixtures for benchmarking and chaos verification.
+
+| Path | Type | Purpose |
+|---|---|---|
+| `demo/naive/main.go` | Go Binary Entry | Broken sequential dual-write implementation (DB write $\rightarrow$ Kafka publish). |
+| `demo/order-service/*` | Go Binary Entry / Handlers | Producer HTTP API inserting orders and writing outbox records atomically. |
+| `demo/shipping-service/*` | Go Binary Entry / Handlers | Consumer service processing shipments via `pkg/consumer` deduplication. |
+
+---
+
+### `chaos/` — Fault Injection & Consistency Auditor
+Automated verification suite.
+
+| Path | Type | Purpose |
+|---|---|---|
+| `chaos/harness/toxiproxy.go` | Go Source | Wrapper around Toxiproxy API to inject latency, packet loss, and TCP resets. |
+| `chaos/harness/process.go` | Go Source | Subprocess lifecycle manager for executing abrupt SIGKILL terminations. |
+| `chaos/harness/kafka_inspector.go`| Go Source | Reads raw Kafka topic partition offsets and records for audit comparison. |
+| `chaos/scenarios/*_test.go` | Go Integration Tests | Individual chaos test cases simulating distinct failure modes. |
+| `chaos/auditor/consistency_checker.go` | Go Source | Mathematical audit engine: compares DB records vs. outbox rows vs. consumer executions. |
+| `chaos/auditor/report.go` | Go Source | Formats console balance sheet and writes output artifacts to `chaos/results/`. |
+
+---
+
+### `benchmarks/` — Performance Profiling
+| Path | Type | Purpose |
+|---|---|---|
+| `benchmarks/throughput_test.go` | Go Benchmark | Measures sustained events/sec throughput under 1K–10K events/sec loads. |
+| `benchmarks/latency_test.go` | Go Benchmark | Measures end-to-end P50/P95/P99 latency from DB commit to consumer processing. |
+
+---
+
+### `deployments/` — Local Environment & Observability
+| Path | Type | Purpose |
+|---|---|---|
+| `deployments/docker-compose.yml` | Docker Compose (YAML) | Spins up PostgreSQL 16, Kafka 3.x, Toxiproxy, Prometheus, and Grafana. |
+| `deployments/prometheus/prometheus.yml` | Prometheus Config (YAML) | Scrape jobs for order-service, shipping-service, and relay metrics. |
+| `deployments/grafana/dashboards/*.json` | Grafana JSON | Pre-configured dashboards: outbox lag, throughput, and live chaos telemetry. |
+| `deployments/grafana/provisioning/*/*.yml` | Grafana Config (YAML) | Auto-provisions Prometheus datasource and dashboard configurations on boot. |
+
+---
+
+### `docs/` — Specifications & Architecture
+| Path | Type | Purpose |
+|---|---|---|
+| `docs/intro.md` | Markdown | Problem statement, DualGuard solution, and competitive differentiators. |
+| `docs/tech-stack.md` | Markdown | Technology matrix, rejected alternatives, and architectural justification. |
+| `docs/prd.md` | Markdown | Product requirements, functional/non-functional criteria, acceptance metrics. |
+| `docs/roadmap.md` | Markdown | Sequential 6-phase development milestones and deliverables. |
+| `docs/scalability.md` | Markdown | High-scale bottleneck analysis, tiered evolution (1k to 1M ops/sec), and interview defenses. |
+| `docs/phases/phase-*.md` | Markdown | Deep-dive phase specifications (Problem, Solution, Deliverables, HLD, LLD, Verification). |
+| `docs/phases/plans/` | Markdown | Concrete step-by-step implementation plans per phase. |
+| `docs/phases/explanation/` | Markdown | Architectural explanations of what was built, why it is needed, and technical inner mechanics. |
+| `docs/structure.md` | Markdown | Complete directory tree, component categorization, and file type index. |
