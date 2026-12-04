@@ -6,16 +6,29 @@
 *.dylib
 /bin/
 /dist/
+vendor/
 
-# Test
+# Test, coverage & profiling
 *.test
 *.out
+*.prof
 coverage.html
 coverage.txt
+coverage.xml
 
 # Go workspace
 go.work
 go.work.sum
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Logs & temp
+*.log
+tmp/
+temp/
 
 # IDE
 .idea/
@@ -24,12 +37,15 @@ go.work.sum
 *.swo
 *~
 
-# OS
+# OS (Windows / OneDrive / macOS)
 .DS_Store
 Thumbs.db
+desktop.ini
 
-# Docker volumes
+# Docker volumes & local overrides
 pgdata/
+docker-compose.override.yml
+deployments/docker-compose.override.yml
 
 # Chaos test results (generated)
 chaos/results/*.json

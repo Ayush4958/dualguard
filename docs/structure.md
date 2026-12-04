@@ -2,7 +2,11 @@
 
 ```
 dualguard/
+├── .github/
+│   └── workflows/
+│       └── ci.yml
 ├── .gitignore
+├── LICENSE
 ├── Makefile
 ├── README.md
 ├── go.mod
@@ -117,7 +121,9 @@ dualguard/
 |---|---|---|
 | `go.mod` / `go.sum` | Go Module Metadata | Dependency tree tracking (`pgx`, `kafka-go`, Toxiproxy client, OTel). |
 | `Makefile` | Build Automation | One-command orchestration (`make up`, `make chaos`, `make bench`, `make audit`). |
-| `README.md` | Markdown Documentation | Project overview, visual audit results, setup quickstart. |
+| `README.md` | Markdown Documentation | Project overview, current phase status, quickstart, and usage examples. |
+| `LICENSE` | Plain Text | MIT open-source license. |
+| `.github/workflows/ci.yml` | GitHub Actions YAML | Automated build, `-race` unit tests, and Testcontainers integration CI. |
 | `.gitignore` | Git Config | Ignores local bin outputs, test cache, and transient benchmark files. |
 
 ---

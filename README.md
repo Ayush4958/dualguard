@@ -1,0 +1,120 @@
+# DualGuard
+
+A Go library and chaos-testing framework solving the **Distributed Dual-Write Problem** between PostgreSQL and Apache Kafka using the **Transactional Outbox** and **Idempotent Consumer** patterns.
+
+---
+
+## Why DualGuard?
+
+When a backend service updates PostgreSQL and publishes a domain event to Kafka in two separate steps, a crash or network drop between them leaves the system permanently inconsistent:
+
+- **Crash after DB commit, before publish:** The record exists in PostgreSQL, but downstream services never receive the event.
+- **Publish before DB commit:** Downstream services act on an event whose database transaction later rolled back (ghost state).
+- **Two-Phase Commit (2PC):** Solves atomicity by coupling database availability to broker uptime and holding distributed locks across network round-trips.
+
+DualGuard eliminates dual-writes by staging events inside the **exact same PostgreSQL ACID transaction** as the business mutation, draining them asynchronously with non-blocking row locks (`FOR UPDATE SKIP LOCKED`), deduplicating redeliveries at the consumer, and verifying zero event loss with automated chaos tests.
+
+---
+
+## Project Status
+
+| Phase | Component | Status |
+|---|---|---|
+| **Phase 1** | Canonical Event Envelope (`pkg/event`) & Outbox Writer (`pkg/outbox`) | **Complete & Verified** |
+| **Phase 2** | Polling Relay Engine & Compaction Sweeper (`internal/relay`) | Planned ([Plan](docs/phases/plans/phase-2-plan.md)) |
+| **Phase 3** | Idempotent Consumer SDK (`pkg/consumer`) | Planned ([Spec](docs/phases/phase-3-idempotent-consumer.md)) |
+| **Phase 4** | Reference Apps — Naive vs. Resilient (`demo/`) | Planned ([Spec](docs/phases/phase-4-reference-apps.md)) |
+| **Phase 5** | Chaos Harness & Consistency Auditor (`chaos/`) | Planned ([Spec](docs/phases/phase-5-chaos-auditor.md)) |
+| **Phase 6** | OpenTelemetry, Prometheus/Grafana & Benchmarks (`benchmarks/`) | Planned ([Spec](docs/phases/phase-6-telemetry-benchmarks.md)) |
+
+---
+
+## Quickstart (Phase 1)
+
+### Prerequisites
+
+- **Go** 1.26+ (or Go 1.22+ with `GOTOOLCHAIN=auto`)
+- **Docker** & **Docker Compose** (for PostgreSQL and Testcontainers integration tests)
+- [`golang-migrate`](https://github.com/golang-migrate/migrate) CLI (for running SQL migrations locally)
+
+### 1. Start PostgreSQL & Apply Migrations
+
+```bash
+make up
+make migrate-up
+```
+
+### 2. Run Tests
+
+```bash
+# Fast unit tests (no Docker required)
+make test
+
+# Full suite including containerized PostgreSQL integration tests
+make test-integration
+```
+
+---
+
+## Usage (`pkg/outbox` & `pkg/event`)
+
+```go
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"log"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"dualguard/pkg/event"
+	"dualguard/pkg/outbox"
+)
+
+func placeOrder(ctx context.Context, pool *pgxpool.Pool, orderID string, amount float64) error {
+	writer := outbox.NewWriter(pool)
+
+	payload, err := json.Marshal(map[string]any{
+		"order_id": orderID,
+		"amount":   amount,
+	})
+	if err != nil {
+		return err
+	}
+
+	evt := event.New("Order", orderID, "OrderPlaced", payload).
+		WithHeader("source", "order-service")
+
+	// Business write and outbox insert share one atomic PostgreSQL transaction.
+	return writer.WithTransaction(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx,
+			"INSERT INTO orders (id, amount) VALUES ($1, $2)",
+			orderID, amount,
+		); err != nil {
+			return err
+		}
+
+		return writer.Enqueue(ctx, tx, evt)
+	})
+}
+```
+
+---
+
+## Architecture & Documentation
+
+- [Project Overview & Differentiators](docs/intro.md)
+- [Tech Stack & Trade-Off Analysis](docs/tech-stack.md)
+- [Product Requirements (PRD)](docs/prd.md)
+- [Implementation Roadmap](docs/roadmap.md)
+- [High-Scale Evolution & Bottlenecks](docs/scalability.md)
+- [Repository Structure](docs/structure.md)
+- [Phase 1 Technical Explanation](docs/phases/explanation/phase-1.md)
+
+---
+
+## License
+
+Licensed under the [MIT License](LICENSE).
