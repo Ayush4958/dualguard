@@ -39,10 +39,11 @@ func TestMain(m *testing.M) {
 		postgres.WithDatabase("dualguard_test"),
 		postgres.WithUsername("test"),
 		postgres.WithPassword("test"),
-		testcontainers.WithWaitStrategy(
+		testcontainers.WithWaitStrategyAndDeadline(
+			180*time.Second,
 			wait.ForLog("database system is ready to accept connections").
 				WithOccurrence(2).
-				WithStartupTimeout(60*time.Second),
+				WithStartupTimeout(180*time.Second),
 		),
 	)
 	if err != nil {

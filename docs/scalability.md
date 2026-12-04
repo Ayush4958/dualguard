@@ -1,18 +1,18 @@
 # DualGuard: High-Scale Architecture & Bottleneck Evolution Guide
 
 ## 0. Live Scalability Status & Readiness Tracker
-> **Last Status Update:** Milestone 1 (Phase 1 Complete — Event Envelope & Outbox Writer Implemented & Verified)  
-> **Current Active Tier:** **Tier 1 (In Progress — Producer Layer Verified)**  
+> **Last Status Update:** Milestone 2 (Phase 2 Complete — Polling Relay Engine & Compaction Verified)  
+> **Current Active Tier:** **Tier 1 (In Progress — Producer & Relay Dispatch Verified)**  
 > **Empirically Verified Throughput:** `0 events/sec` (Awaiting Phase 6 benchmark execution)
 
 ### Component Scalability Status Matrix
 | Layer | Current Architecture Status | Active Scale Tier | Bottleneck at Current Tier | Next Required Upgrade |
 |---|---|---|---|---|
-| **Outbox Storage** | **Implemented:** Single PostgreSQL table (`outbox_events`) with UUIDv7 append-only PK & partial index (`idx_outbox_events_pending`) | Tier 1 ($1\text{k}-10\text{k}\text{ ops/sec}$) | Buffer pool lock contention on single table under $>10\text{k}$ concurrent writes | Declarative date partitioning (Tier 2) |
-| **Relay Dispatcher** | *Pending Phase 2:* Polling loop via `FOR UPDATE SKIP LOCKED` | Tier 1 ($1\text{k}-10\text{k}\text{ ops/sec}$) | Constant read polling queries against primary DB | WAL Logical Replication / CDC stream (Tier 3) |
-| **Outbox Cleanup** | *Pending Phase 2:* Periodic batched `DELETE` sweeper | Tier 1 ($1\text{k}-10\text{k}\text{ ops/sec}$) | High dead-tuple churn starves PostgreSQL autovacuum | $O(1)$ Partition Drop (`DROP TABLE`) (Tier 2) |
+| **Outbox Storage** | **Implemented:** Single PostgreSQL table (`outbox_events`) with UUIDv7 append-only PK & partial indexes (`pending`, `inflight`, `published`) | Tier 1 ($1\text{k}-10\text{k}\text{ ops/sec}$) | Buffer pool lock contention on single table under $>10\text{k}$ concurrent writes | Declarative date partitioning (Tier 2) |
+| **Relay Dispatcher** | **Implemented:** Concurrent worker pool via `FOR UPDATE SKIP LOCKED`, stale `IN_FLIGHT` lease reaper, & exponential backoff (`internal/relay`) | Tier 1 ($1\text{k}-10\text{k}\text{ ops/sec}$) | Constant read polling queries against primary DB | WAL Logical Replication / CDC stream (Tier 3) |
+| **Outbox Cleanup** | **Implemented:** Periodic bounded-batch `DELETE` sweeper (`internal/relay/cleaner.go`) | Tier 1 ($1\text{k}-10\text{k}\text{ ops/sec}$) | High dead-tuple churn starves PostgreSQL autovacuum | $O(1)$ Partition Drop (`DROP TABLE`) (Tier 2) |
 | **Consumer Dedup** | *Pending Phase 3:* PostgreSQL unique constraint index lookup | Tier 1 ($1\text{k}-10\text{k}\text{ ops/sec}$) | 1 DB read + 1 DB write on *every* incoming message | Redis Bloom Filter / In-memory LRU (Tier 3) |
-| **Message Ordering** | *Pending Phase 2:* Partition key = `hash(aggregate_id)` | Tier 1 ($1\text{k}-10\text{k}\text{ ops/sec}$) | Skewed traffic from enterprise/hot tenants | Virtual compound partition keys (Tier 4) |
+| **Message Ordering** | **Implemented:** Kafka `&kafka.Hash{}` partition key on `aggregate_id` + chronological batch sort | Tier 1 ($1\text{k}-10\text{k}\text{ ops/sec}$) | Skewed traffic from enterprise/hot tenants | Virtual compound partition keys (Tier 4) |
 | **Wire Protocol** | **Implemented:** Canonical `event.Envelope` (`[]byte` payload + JSON serializer) | Tier 1 ($1\text{k}-10\text{k}\text{ ops/sec}$) | Go reflection CPU overhead during JSON serialization | Protobuf v3 binary zero-copy buffers (Tier 4) |
 
 ---

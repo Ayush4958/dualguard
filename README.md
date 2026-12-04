@@ -21,7 +21,7 @@ DualGuard eliminates dual-writes by staging events inside the **exact same Postg
 | Phase | Component | Status |
 |---|---|---|
 | **Phase 1** | Canonical Event Envelope (`pkg/event`) & Outbox Writer (`pkg/outbox`) | **Complete & Verified** |
-| **Phase 2** | Polling Relay Engine & Compaction Sweeper (`internal/relay`) | Planned ([Plan](docs/phases/plans/phase-2-plan.md)) |
+| **Phase 2** | Polling Relay Engine & Compaction Sweeper (`internal/relay`) | **Complete & Verified** |
 | **Phase 3** | Idempotent Consumer SDK (`pkg/consumer`) | Planned ([Spec](docs/phases/phase-3-idempotent-consumer.md)) |
 | **Phase 4** | Reference Apps — Naive vs. Resilient (`demo/`) | Planned ([Spec](docs/phases/phase-4-reference-apps.md)) |
 | **Phase 5** | Chaos Harness & Consistency Auditor (`chaos/`) | Planned ([Spec](docs/phases/phase-5-chaos-auditor.md)) |
@@ -29,28 +29,38 @@ DualGuard eliminates dual-writes by staging events inside the **exact same Postg
 
 ---
 
-## Quickstart (Phase 1)
+## Quickstart (Phase 1 & 2)
 
 ### Prerequisites
 
 - **Go** 1.26+ (or Go 1.22+ with `GOTOOLCHAIN=auto`)
-- **Docker** & **Docker Compose** (for PostgreSQL and Testcontainers integration tests)
+- **Docker** & **Docker Compose** (for PostgreSQL, Kafka KRaft, and Testcontainers integration tests)
 - [`golang-migrate`](https://github.com/golang-migrate/migrate) CLI (for running SQL migrations locally)
 
-### 1. Start PostgreSQL & Apply Migrations
+### 1. Start PostgreSQL + Kafka & Apply Migrations
 
 ```bash
 make up
 make migrate-up
 ```
 
-### 2. Run Tests
+### 2. Seed Events & Run the Outbox Relay
+
+```bash
+# Insert 50 PENDING OrderPlaced events via pkg/outbox
+make seed-outbox
+
+# Drain PENDING rows to Apache Kafka with concurrent SKIP LOCKED workers
+make run-relay
+```
+
+### 3. Run Tests
 
 ```bash
 # Fast unit tests (no Docker required)
 make test
 
-# Full suite including containerized PostgreSQL integration tests
+# Full suite including containerized PostgreSQL + Kafka integration tests
 make test-integration
 ```
 

@@ -33,6 +33,10 @@ dualguard/
 │       ├── network_partition_test.go
 │       └── relay_crash_recovery_test.go
 │
+├── cmd/
+│   └── relay/
+│       └── main.go
+│
 ├── demo/
 │   ├── naive/
 │   │   └── main.go
@@ -88,28 +92,38 @@ dualguard/
 │   ├── relay/
 │   │   ├── cleaner.go
 │   │   ├── marker.go
+│   │   ├── options.go
 │   │   ├── poller.go
-│   │   └── publisher.go
+│   │   ├── publisher.go
+│   │   ├── relay.go
+│   │   ├── relay_integration_test.go
+│   │   └── relay_unit_test.go
 │   └── telemetry/
 │       ├── metrics.go
 │       └── tracing.go
 │
-└── pkg/
-    ├── consumer/
-    │   ├── dedup_store.go
-    │   ├── handler.go
-    │   └── idempotent.go
-    ├── event/
-    │   ├── envelope.go
-    │   └── serializer.go
-    └── outbox/
-        ├── migrations/
-        │   ├── 000001_create_outbox_table.down.sql
-        │   └── 000001_create_outbox_table.up.sql
-        ├── options.go
-        ├── writer.go
-        ├── writer_integration_test.go
-        └── writer_unit_test.go
+├── pkg/
+│   ├── consumer/
+│   │   ├── dedup_store.go
+│   │   ├── handler.go
+│   │   └── idempotent.go
+│   ├── event/
+│   │   ├── envelope.go
+│   │   ├── envelope_test.go
+│   │   └── serializer.go
+│   └── outbox/
+│       ├── migrations/
+│       │   ├── 000001_create_outbox_table.down.sql
+│       │   ├── 000001_create_outbox_table.up.sql
+│       │   ├── 000002_add_relay_columns_and_indexes.down.sql
+│       │   └── 000002_add_relay_columns_and_indexes.up.sql
+│       ├── options.go
+│       ├── writer.go
+│       ├── writer_integration_test.go
+│       └── writer_unit_test.go
+│
+└── scripts/
+    └── seed_outbox.go
 ```
 
 ---
@@ -151,10 +165,16 @@ Private runtime logic for background processes.
 
 | Path | Type | Purpose |
 |---|---|---|
-| `internal/relay/poller.go` | Go Source | Non-blocking batch polling loop using `SELECT ... FOR UPDATE SKIP LOCKED`. |
-| `internal/relay/publisher.go` | Go Source | Kafka batch dispatcher with partition key assignment and retry backoff. |
-| `internal/relay/marker.go` | Go Source | Updates outbox row state to `PUBLISHED` upon broker ACK. |
-| `internal/relay/cleaner.go` | Go Source | Background sweeper that purges processed outbox records to avoid table bloat. |
+| `internal/relay/options.go` | Go Source | Relay config, validation, functional options, and SQL identifier sanitization. |
+| `internal/relay/poller.go` | Go Source | Non-blocking batch polling (`FOR UPDATE SKIP LOCKED`) and stale `IN_FLIGHT` lease reaper. |
+| `internal/relay/publisher.go` | Go Source | Kafka batch dispatcher (`&kafka.Hash{}`, `RequireAll`, `kafka.WriteErrors` mapping). |
+| `internal/relay/marker.go` | Go Source | Updates outbox rows to `PUBLISHED`, schedules exponential backoff retries, or marks `FAILED`. |
+| `internal/relay/cleaner.go` | Go Source | Bounded-batch background sweeper purging expired `PUBLISHED` rows. |
+| `internal/relay/relay.go` | Go Source | Master coordinator managing worker pool, reaper, cleaner, and graceful shutdown. |
+| `internal/relay/relay_unit_test.go` | Go Source | Fast unit tests for config, backoff math, partial batch errors, and shutdown (no Docker). |
+| `internal/relay/relay_integration_test.go` | Go Source (`//go:build integration`) | Containerized Postgres + Kafka tests (E2E, 8-worker concurrency, ordering, crash recovery, compaction). |
+| `cmd/relay/main.go` | Go Binary Entry | Standalone outbox relay daemon with CLI flags/env config and signal handling. |
+| `scripts/seed_outbox.go` | Go Script | CLI seeder inserting synthetic `PENDING` outbox events via `pkg/outbox`. |
 | `internal/telemetry/tracing.go` | Go Source | OpenTelemetry TracerProvider setup and W3C trace context extraction/injection. |
 | `internal/telemetry/metrics.go` | Go Source | Prometheus metric collectors (`outbox_lag`, `publish_latency`, `dedup_hits`). |
 

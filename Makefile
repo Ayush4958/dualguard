@@ -1,14 +1,16 @@
-.PHONY: up down down-clean migrate-up migrate-down test test-unit test-integration test-all test-event test-outbox build clean
+.PHONY: up down down-clean migrate-up migrate-down test test-unit test-integration test-all test-event test-outbox test-relay seed-outbox run-relay build clean
 
 # Infrastructure
 COMPOSE_FILE := deployments/docker-compose.yml
 DB_URL := postgres://postgres:postgres@localhost:5432/dualguard?sslmode=disable
+KAFKA_BROKERS ?= localhost:9092
+KAFKA_TOPIC ?= order-events
 MIGRATIONS_PATH := pkg/outbox/migrations
 RACE ?= -race
 
-## Start infrastructure (PostgreSQL)
+## Start infrastructure (PostgreSQL + Apache Kafka KRaft)
 up:
-	docker compose -f $(COMPOSE_FILE) up -d
+	docker compose -f $(COMPOSE_FILE) up -d --wait
 
 ## Stop infrastructure
 down:
@@ -34,13 +36,13 @@ test:
 test-unit:
 	go test -v $(RACE) -count=1 ./...
 
-## Run integration tests (requires Docker / Testcontainers)
+## Run integration tests (requires Docker / Testcontainers; -p 1 avoids parallel container resource spikes)
 test-integration:
-	go test -v $(RACE) -tags=integration -count=1 ./...
+	go test -v $(RACE) -tags=integration -p 1 -count=1 ./...
 
 ## Run all tests (unit + integration)
 test-all:
-	go test -v $(RACE) -tags=integration -count=1 ./...
+	go test -v $(RACE) -tags=integration -p 1 -count=1 ./...
 
 ## Run event package tests only
 test-event:
@@ -50,7 +52,19 @@ test-event:
 test-outbox:
 	go test -v $(RACE) -tags=integration -count=1 ./pkg/outbox/...
 
-## Build all packages
+## Run relay package integration tests only
+test-relay:
+	go test -v $(RACE) -tags=integration -count=1 ./internal/relay/...
+
+## Seed synthetic PENDING events into outbox_events
+seed-outbox:
+	go run ./scripts/seed_outbox.go --db="$(DB_URL)" --count=50
+
+## Start the outbox relay daemon
+run-relay:
+	go run ./cmd/relay/main.go --db="$(DB_URL)" --brokers="$(KAFKA_BROKERS)" --topic="$(KAFKA_TOPIC)"
+
+## Build all packages and binaries
 build:
 	go build ./...
 
