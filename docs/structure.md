@@ -86,7 +86,8 @@ dualguard/
 │       ├── phase-6-telemetry-benchmarks.md
 │       └── plans/
 │           ├── phase-1-plan.md
-│           └── phase-2-plan.md
+│           ├── phase-2-plan.md
+│           └── phase-3-plan.md
 │
 ├── internal/
 │   ├── relay/
@@ -104,9 +105,15 @@ dualguard/
 │
 ├── pkg/
 │   ├── consumer/
+│   │   ├── migrations/
+│   │   │   ├── 000001_create_idempotency_keys.down.sql
+│   │   │   └── 000001_create_idempotency_keys.up.sql
 │   │   ├── dedup_store.go
 │   │   ├── handler.go
-│   │   └── idempotent.go
+│   │   ├── idempotent.go
+│   │   ├── idempotent_integration_test.go
+│   │   ├── idempotent_unit_test.go
+│   │   └── options.go
 │   ├── event/
 │   │   ├── envelope.go
 │   │   ├── envelope_test.go
@@ -123,7 +130,9 @@ dualguard/
 │       └── writer_unit_test.go
 │
 └── scripts/
-    └── seed_outbox.go
+    ├── seed_outbox.go
+    └── test-consumer/
+        └── main.go
 ```
 
 ---
@@ -154,9 +163,13 @@ Exported packages designed for external import.
 | `pkg/outbox/writer_unit_test.go` | Go Source | Fast unit tests checking validation, defaults, and guard conditions (no Docker). |
 | `pkg/outbox/writer_integration_test.go` | Go Source (`//go:build integration`) | Containerized PostgreSQL integration tests proving atomic commit and rollback. |
 | `pkg/outbox/migrations/*.sql` | Raw SQL | Versioned DDL migrations defining `outbox_events` and index optimization. |
-| `pkg/consumer/idempotent.go` | Go Source | Kafka consumer loop with automated deduplication interception. |
-| `pkg/consumer/dedup_store.go` | Go Source | PostgreSQL-backed deduplication store interface and implementation. |
-| `pkg/consumer/handler.go` | Go Source | User business logic handler function signature. |
+| `pkg/consumer/idempotent.go` | Go Source | Kafka consumer loop (`FetchMessage` + transactional `Claim` + `CommitMessages`). |
+| `pkg/consumer/dedup_store.go` | Go Source | PostgreSQL deduplication store (`INSERT ... ON CONFLICT DO NOTHING` + `PruneExpired`). |
+| `pkg/consumer/handler.go` | Go Source | User business logic (`HandlerFunc`) and poison-pill (`DeadLetterHandler`) signatures. |
+| `pkg/consumer/options.go` | Go Source | Consumer config, validation, functional options, and SQL identifier sanitization. |
+| `pkg/consumer/idempotent_unit_test.go` | Go Source | Fast unit tests covering deduplication, rollback, retry, unknown events, and DLQ (no Docker). |
+| `pkg/consumer/idempotent_integration_test.go` | Go Source (`//go:build integration`) | Containerized Postgres + Kafka tests (E2E Phase 1→2→3, duplicate race, rollback recovery). |
+| `pkg/consumer/migrations/*.sql` | Raw SQL | Versioned DDL creating `idempotency_keys` (`(key, handler_name)` PK) and expiration index. |
 
 ---
 
@@ -175,6 +188,7 @@ Private runtime logic for background processes.
 | `internal/relay/relay_integration_test.go` | Go Source (`//go:build integration`) | Containerized Postgres + Kafka tests (E2E, 8-worker concurrency, ordering, crash recovery, compaction). |
 | `cmd/relay/main.go` | Go Binary Entry | Standalone outbox relay daemon with CLI flags/env config and signal handling. |
 | `scripts/seed_outbox.go` | Go Script | CLI seeder inserting synthetic `PENDING` outbox events via `pkg/outbox`. |
+| `scripts/test-consumer/main.go` | Go Script | Test consumer & duplicate-event producer verifying idempotency end-to-end. |
 | `internal/telemetry/tracing.go` | Go Source | OpenTelemetry TracerProvider setup and W3C trace context extraction/injection. |
 | `internal/telemetry/metrics.go` | Go Source | Prometheus metric collectors (`outbox_lag`, `publish_latency`, `dedup_hits`). |
 

@@ -22,14 +22,14 @@ DualGuard eliminates dual-writes by staging events inside the **exact same Postg
 |---|---|---|
 | **Phase 1** | Canonical Event Envelope (`pkg/event`) & Outbox Writer (`pkg/outbox`) | **Complete & Verified** |
 | **Phase 2** | Polling Relay Engine & Compaction Sweeper (`internal/relay`) | **Complete & Verified** |
-| **Phase 3** | Idempotent Consumer SDK (`pkg/consumer`) | Planned ([Spec](docs/phases/phase-3-idempotent-consumer.md)) |
+| **Phase 3** | Idempotent Consumer SDK (`pkg/consumer`) | **Complete & Verified** |
 | **Phase 4** | Reference Apps — Naive vs. Resilient (`demo/`) | Planned ([Spec](docs/phases/phase-4-reference-apps.md)) |
 | **Phase 5** | Chaos Harness & Consistency Auditor (`chaos/`) | Planned ([Spec](docs/phases/phase-5-chaos-auditor.md)) |
 | **Phase 6** | OpenTelemetry, Prometheus/Grafana & Benchmarks (`benchmarks/`) | Planned ([Spec](docs/phases/phase-6-telemetry-benchmarks.md)) |
 
 ---
 
-## Quickstart (Phase 1 & 2)
+## Quickstart (Phase 1 – 3)
 
 ### Prerequisites
 
@@ -42,9 +42,10 @@ DualGuard eliminates dual-writes by staging events inside the **exact same Postg
 ```bash
 make up
 make migrate-up
+make migrate-consumer-up
 ```
 
-### 2. Seed Events & Run the Outbox Relay
+### 2. Seed Events, Run Relay & Consume Idempotently
 
 ```bash
 # Insert 50 PENDING OrderPlaced events via pkg/outbox
@@ -52,6 +53,9 @@ make seed-outbox
 
 # Drain PENDING rows to Apache Kafka with concurrent SKIP LOCKED workers
 make run-relay
+
+# Consume events idempotently into processed_orders with deduplication
+make run-consumer
 ```
 
 ### 3. Run Tests

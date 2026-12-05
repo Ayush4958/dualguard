@@ -1,11 +1,13 @@
-.PHONY: up down down-clean migrate-up migrate-down test test-unit test-integration test-all test-event test-outbox test-relay seed-outbox run-relay build clean
+.PHONY: up down down-clean migrate-up migrate-down migrate-consumer-up migrate-consumer-down test test-unit test-integration test-all test-event test-outbox test-relay test-consumer seed-outbox run-relay run-consumer build clean
 
 # Infrastructure
 COMPOSE_FILE := deployments/docker-compose.yml
 DB_URL := postgres://postgres:postgres@localhost:5432/dualguard?sslmode=disable
+CONSUMER_DB_URL := postgres://postgres:postgres@localhost:5432/dualguard?sslmode=disable&x-migrations-table=consumer_schema_migrations
 KAFKA_BROKERS ?= localhost:9092
 KAFKA_TOPIC ?= order-events
-MIGRATIONS_PATH := pkg/outbox/migrations
+OUTBOX_MIGRATIONS_PATH := pkg/outbox/migrations
+CONSUMER_MIGRATIONS_PATH := pkg/consumer/migrations
 RACE ?= -race
 
 ## Start infrastructure (PostgreSQL + Apache Kafka KRaft)
@@ -20,13 +22,21 @@ down:
 down-clean:
 	docker compose -f $(COMPOSE_FILE) down -v
 
-## Run database migrations (up)
+## Run outbox database migrations (up)
 migrate-up:
-	migrate -path $(MIGRATIONS_PATH) -database "$(DB_URL)" up
+	migrate -path $(OUTBOX_MIGRATIONS_PATH) -database "$(DB_URL)" up
 
-## Roll back database migrations
+## Roll back outbox database migrations
 migrate-down:
-	migrate -path $(MIGRATIONS_PATH) -database "$(DB_URL)" down -all
+	migrate -path $(OUTBOX_MIGRATIONS_PATH) -database "$(DB_URL)" down -all
+
+## Run consumer idempotency migrations (up) using isolated migration tracking table
+migrate-consumer-up:
+	migrate -path $(CONSUMER_MIGRATIONS_PATH) -database "$(CONSUMER_DB_URL)" up
+
+## Roll back consumer idempotency migrations
+migrate-consumer-down:
+	migrate -path $(CONSUMER_MIGRATIONS_PATH) -database "$(CONSUMER_DB_URL)" down -all
 
 ## Run unit tests (fast, no Docker required)
 test:
@@ -56,6 +66,10 @@ test-outbox:
 test-relay:
 	go test -v $(RACE) -tags=integration -count=1 ./internal/relay/...
 
+## Run consumer package integration tests only
+test-consumer:
+	go test -v $(RACE) -tags=integration -count=1 ./pkg/consumer/...
+
 ## Seed synthetic PENDING events into outbox_events
 seed-outbox:
 	go run ./scripts/seed_outbox.go --db="$(DB_URL)" --count=50
@@ -63,6 +77,10 @@ seed-outbox:
 ## Start the outbox relay daemon
 run-relay:
 	go run ./cmd/relay/main.go --db="$(DB_URL)" --brokers="$(KAFKA_BROKERS)" --topic="$(KAFKA_TOPIC)"
+
+## Start the idempotent test consumer
+run-consumer:
+	go run ./scripts/test-consumer --db="$(DB_URL)" --brokers="$(KAFKA_BROKERS)" --topic="$(KAFKA_TOPIC)"
 
 ## Build all packages and binaries
 build:
