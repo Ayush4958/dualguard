@@ -18,13 +18,18 @@ import (
 
 func main() {
 	var (
-		dbURL         = flag.String("db", envOr("DATABASE_URL", "postgres://postgres:postgres@localhost:5432/dualguard?sslmode=disable"), "PostgreSQL connection URL")
-		brokersFlag   = flag.String("brokers", envOr("KAFKA_BROKERS", "localhost:9092"), "Comma-separated Kafka bootstrap servers")
-		topic         = flag.String("topic", envOr("KAFKA_TOPIC", relay.DefaultTopic), "Default Kafka destination topic")
-		workers       = flag.Int("workers", envIntOr("WORKER_COUNT", relay.DefaultWorkerCount), "Number of concurrent polling workers")
-		batchSize     = flag.Int("batch-size", envIntOr("BATCH_SIZE", relay.DefaultBatchSize), "Max events claimed per poll batch")
-		pollInterval  = flag.Duration("poll-interval", envDurationOr("POLL_INTERVAL", relay.DefaultPollInterval), "Idle sleep interval between empty polls")
-		retentionTime = flag.Duration("retention", envDurationOr("RETENTION_TIME", relay.DefaultRetentionTime), "Retention duration for PUBLISHED rows before compaction")
+		dbURL          = flag.String("db", envOr("DATABASE_URL", "postgres://postgres:postgres@localhost:5432/dualguard?sslmode=disable"), "PostgreSQL connection URL")
+		brokersFlag    = flag.String("brokers", envOr("KAFKA_BROKERS", "localhost:9092"), "Comma-separated Kafka bootstrap servers")
+		topic          = flag.String("topic", envOr("KAFKA_TOPIC", relay.DefaultTopic), "Default Kafka destination topic")
+		workers        = flag.Int("workers", envIntOr("WORKER_COUNT", relay.DefaultWorkerCount), "Number of concurrent polling workers")
+		batchSize      = flag.Int("batch-size", envIntOr("BATCH_SIZE", relay.DefaultBatchSize), "Max events claimed per poll batch")
+		pollInterval   = flag.Duration("poll-interval", envDurationOr("POLL_INTERVAL", relay.DefaultPollInterval), "Idle sleep interval between empty polls")
+		claimTimeout   = flag.Duration("claim-timeout", envDurationOr("CLAIM_TIMEOUT", relay.DefaultClaimTimeout), "Lease duration after which PROCESSING rows are reclaimed")
+		publishTimeout = flag.Duration("publish-timeout", envDurationOr("RELAY_PUBLISH_TIMEOUT", relay.DefaultPublishTimeout), "Kafka batch write timeout")
+		maxRetries     = flag.Int("max-retries", envIntOr("RELAY_MAX_RETRIES", relay.DefaultMaxRetries), "Max publish attempts before marking FAILED")
+		baseBackoff    = flag.Duration("base-backoff", envDurationOr("RELAY_BASE_BACKOFF", relay.DefaultBaseBackoff), "Exponential retry base backoff")
+		maxBackoff     = flag.Duration("max-backoff", envDurationOr("RELAY_MAX_BACKOFF", relay.DefaultMaxBackoff), "Exponential retry max backoff cap")
+		retentionTime  = flag.Duration("retention", envDurationOr("RETENTION_TIME", relay.DefaultRetentionTime), "Retention duration for PUBLISHED rows before compaction")
 	)
 	flag.Parse()
 
@@ -53,6 +58,10 @@ func main() {
 		relay.WithWorkerCount(*workers),
 		relay.WithBatchSize(*batchSize),
 		relay.WithPollInterval(*pollInterval),
+		relay.WithClaimTimeout(*claimTimeout),
+		relay.WithPublishTimeout(*publishTimeout),
+		relay.WithMaxRetries(*maxRetries),
+		relay.WithBackoff(*baseBackoff, *maxBackoff),
 		relay.WithRetention(*retentionTime, relay.DefaultCleanInterval, relay.DefaultCleanBatchSize),
 		relay.WithLogger(logger),
 	)

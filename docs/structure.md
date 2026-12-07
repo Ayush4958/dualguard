@@ -18,9 +18,11 @@ dualguard/
 │
 ├── chaos/
 │   ├── auditor/
+│   │   ├── auditor_test.go
 │   │   ├── consistency_checker.go
 │   │   └── report.go
 │   ├── harness/
+│   │   ├── harness_test.go
 │   │   ├── kafka_inspector.go
 │   │   ├── process.go
 │   │   └── toxiproxy.go
@@ -31,7 +33,8 @@ dualguard/
 │       ├── crash_after_db_write_test.go
 │       ├── duplicate_delivery_test.go
 │       ├── network_partition_test.go
-│       └── relay_crash_recovery_test.go
+│       ├── relay_crash_recovery_test.go
+│       └── suite_test.go
 │
 ├── cmd/
 │   └── relay/
@@ -101,7 +104,8 @@ dualguard/
 │           ├── phase-1-plan.md
 │           ├── phase-2-plan.md
 │           ├── phase-3-plan.md
-│           └── phase-4-plan.md
+│           ├── phase-4-plan.md
+│           └── phase-5-plan.md
 │
 ├── internal/
 │   ├── relay/
@@ -225,12 +229,15 @@ Automated verification suite.
 
 | Path | Type | Purpose |
 |---|---|---|
-| `chaos/harness/toxiproxy.go` | Go Source | Wrapper around Toxiproxy API to inject latency, packet loss, and TCP resets. |
-| `chaos/harness/process.go` | Go Source | Subprocess lifecycle manager for executing abrupt SIGKILL terminations. |
-| `chaos/harness/kafka_inspector.go`| Go Source | Reads raw Kafka topic partition offsets and records for audit comparison. |
-| `chaos/scenarios/*_test.go` | Go Integration Tests | Individual chaos test cases simulating distinct failure modes. |
-| `chaos/auditor/consistency_checker.go` | Go Source | Mathematical audit engine: compares DB records vs. outbox rows vs. consumer executions. |
-| `chaos/auditor/report.go` | Go Source | Formats console balance sheet and writes output artifacts to `chaos/results/`. |
+| `chaos/harness/toxiproxy.go` | Go Source | Wrapper around Shopify Toxiproxy v2 API to inject blackholes, latency jitter, `reset_peer`, `timeout`, and `limit_data` toxics. |
+| `chaos/harness/process.go` | Go Source | Compiled binary subprocess lifecycle controller for abrupt `SIGKILL` terminations and restarts. |
+| `chaos/harness/kafka_inspector.go`| Go Source | Reads raw Kafka partition offsets/envelopes and resets consumer group offsets for redelivery chaos tests. |
+| `chaos/harness/harness_test.go` | Go Source | Fast unit tests for Toxiproxy REST orchestration, subprocess `Kill()`, and guard checks (no Docker). |
+| `chaos/scenarios/suite_test.go` | Go Source (`//go:build integration`) | Shared `TestMain` orchestrating `postgres`, `toxiproxy`, and `kafka` containers with multi-listener proxy routing. |
+| `chaos/scenarios/*_test.go` | Go Integration Tests | Five side-by-side failure scenarios comparing Naive Dual-Write divergence vs. DualGuard zero-loss recovery. |
+| `chaos/auditor/consistency_checker.go` | Go Source | Mode-aware, set-exact reconciliation engine checking committed orders, outbox rows, Kafka messages, and unique shipments. |
+| `chaos/auditor/report.go` | Go Source | Formats terminal consistency balance sheets and writes JSON/TXT artifacts to `chaos/results/`. |
+| `chaos/auditor/auditor_test.go` | Go Source | Fast unit tests for set reconciliation invariants, masked-count detection, and JSON/ASCII report formatting. |
 
 ---
 
@@ -247,7 +254,7 @@ Automated verification suite.
 |---|---|---|
 | `deployments/Dockerfile` | Dockerfile (Multi-stage) | Parameterized zero-CGo static Alpine builder (`ARG TARGET_PKG`) for demo services. |
 | `deployments/postgres/init.sql` | SQL Init Script | Initializes both `dualguard` (resilient) and `dualguard_naive` (naive baseline) databases. |
-| `deployments/docker-compose.yml` | Docker Compose (YAML) | Spins up PostgreSQL 16, Kafka 3.8 KRaft, `order-service`, `shipping-service`, and `naive-service`. |
+| `deployments/docker-compose.yml` | Docker Compose (YAML) | Spins up PostgreSQL 16, Kafka 3.8 KRaft, `order-service`, `shipping-service`, `naive-service`, plus optional `toxiproxy` (`chaos` profile). |
 | `deployments/prometheus/prometheus.yml` | Prometheus Config (YAML) | Scrape jobs for order-service, shipping-service, and relay metrics. |
 | `deployments/grafana/dashboards/*.json` | Grafana JSON | Pre-configured dashboards: outbox lag, throughput, and live chaos telemetry. |
 | `deployments/grafana/provisioning/*/*.yml` | Grafana Config (YAML) | Auto-provisions Prometheus datasource and dashboard configurations on boot. |

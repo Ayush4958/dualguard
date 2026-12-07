@@ -199,10 +199,35 @@ func (c *idempotentConsumer) Start(ctx context.Context) error {
 
 		msg, err := reader.FetchMessage(ctx)
 		if err != nil {
-			if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, io.EOF) {
+			if ctx.Err() != nil || errors.Is(err, context.Canceled) {
 				return nil
 			}
-			return fmt.Errorf("consumer: fetch kafka message: %w", err)
+			// Unit tests inject fake readers directly (readerCfg == nil) and expect io.EOF to end the loop.
+			// Real Kafka readers (readerCfg != nil) must survive transient broker restarts or TCP resets.
+			if c.readerCfg == nil {
+				if errors.Is(err, io.EOF) {
+					return nil
+				}
+				return fmt.Errorf("consumer: fetch kafka message: %w", err)
+			}
+
+			c.cfg.Logger.Warn("kafka fetch failed, reconnecting consumer reader", "error", err)
+			backoff := c.cfg.RetryBackoff
+			if backoff <= 0 {
+				backoff = 250 * time.Millisecond
+			}
+			if !sleepWithContext(ctx, backoff) {
+				return nil
+			}
+			recreated, recErr := c.resetReader(ctx)
+			if recErr != nil {
+				return recErr
+			}
+			if recreated == nil {
+				return nil
+			}
+			reader = recreated
+			continue
 		}
 
 		if err := c.processMessage(ctx, msg); err != nil {
@@ -250,6 +275,22 @@ func (c *idempotentConsumer) currentReader() messageReader {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.reader
+}
+
+func (c *idempotentConsumer) resetReader(ctx context.Context) (messageReader, error) {
+	c.mu.Lock()
+	if c.closed || ctx.Err() != nil {
+		c.mu.Unlock()
+		return nil, nil
+	}
+	old := c.reader
+	c.reader = nil
+	c.mu.Unlock()
+
+	if old != nil {
+		_ = old.Close()
+	}
+	return c.acquireReader(ctx)
 }
 
 // Close closes the underlying Kafka reader idempotently.
@@ -389,6 +430,16 @@ func (c *idempotentConsumer) commitOffset(ctx context.Context, msg kafka.Message
 		return fmt.Errorf("consumer: message reader is nil")
 	}
 	if err := r.CommitMessages(commitCtx, msg); err != nil {
+		if c.readerCfg != nil && ctx.Err() == nil {
+			// DB transaction + idempotency key already committed; a redelivery on transient
+			// offset-commit failure is safely trapped by the deduplication store.
+			c.cfg.Logger.Warn("kafka offset commit failed after DB commit; redelivery guarded by idempotency store",
+				"partition", msg.Partition,
+				"offset", msg.Offset,
+				"error", err,
+			)
+			return nil
+		}
 		return fmt.Errorf("consumer: commit kafka offset (partition=%d offset=%d): %w", msg.Partition, msg.Offset, err)
 	}
 	return nil

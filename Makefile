@@ -1,4 +1,4 @@
-.PHONY: up demo-up demo-down demo-logs down down-clean migrate-up migrate-down migrate-consumer-up migrate-consumer-down test test-unit test-integration test-all test-event test-outbox test-relay test-consumer seed-outbox run-relay run-consumer build clean
+.PHONY: up demo-up demo-down demo-logs chaos-up down down-clean migrate-up migrate-down migrate-consumer-up migrate-consumer-down test test-unit test-integration test-all test-event test-outbox test-relay test-consumer test-chaos chaos-naive chaos-outbox seed-outbox run-relay run-consumer build clean
 
 # Infrastructure
 COMPOSE_FILE := deployments/docker-compose.yml
@@ -25,6 +25,10 @@ demo-down:
 ## Tail logs of the demo application containers
 demo-logs:
 	docker compose -f $(COMPOSE_FILE) logs -f order-service shipping-service naive-service
+
+## Start infrastructure with Toxiproxy chaos proxy enabled
+chaos-up:
+	docker compose -f $(COMPOSE_FILE) --profile chaos up -d --wait postgres kafka toxiproxy
 
 ## Stop infrastructure
 down:
@@ -81,6 +85,18 @@ test-relay:
 ## Run consumer package integration tests only
 test-consumer:
 	go test -v $(RACE) -tags=integration -count=1 ./pkg/consumer/...
+
+## Run full chaos testing suite (unit + integration scenarios)
+test-chaos:
+	go test -v $(RACE) -tags=integration -p 1 -count=1 ./chaos/...
+
+## Run naive dual-write chaos tests and print consistency report
+chaos-naive:
+	go test -v $(RACE) -tags=integration -count=1 ./chaos/scenarios -run '_Naive$$'
+
+## Run DualGuard outbox chaos tests and print consistency report
+chaos-outbox:
+	go test -v $(RACE) -tags=integration -count=1 ./chaos/scenarios -run '_Outbox$$'
 
 ## Seed synthetic PENDING events into outbox_events
 seed-outbox:

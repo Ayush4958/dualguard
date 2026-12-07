@@ -133,6 +133,27 @@ services:
       retries: 10
       start_period: 10s
 
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.12.0
+    container_name: dualguard-toxiproxy
+    profiles: ["chaos"]
+    command: ["-host=0.0.0.0"]
+    ports:
+      - "8474:8474"
+      - "15432:15432"
+      - "19092:19092"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "/toxiproxy-cli list >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
 volumes:
   pgdata:
   kafkadata:

@@ -24,12 +24,12 @@ DualGuard eliminates dual-writes by staging events inside the **exact same Postg
 | **Phase 2** | Polling Relay Engine & Compaction Sweeper (`internal/relay`) | **Complete & Verified** |
 | **Phase 3** | Idempotent Consumer SDK (`pkg/consumer`) | **Complete & Verified** |
 | **Phase 4** | Reference Apps — Naive vs. Resilient (`demo/`) | **Complete & Verified** |
-| **Phase 5** | Chaos Harness & Consistency Auditor (`chaos/`) | Planned ([Spec](docs/phases/phase-5-chaos-auditor.md)) |
+| **Phase 5** | Chaos Harness & Consistency Auditor (`chaos/`) | **Complete & Verified** |
 | **Phase 6** | OpenTelemetry, Prometheus/Grafana & Benchmarks (`benchmarks/`) | Planned ([Spec](docs/phases/phase-6-telemetry-benchmarks.md)) |
 
 ---
 
-## Quickstart (Phase 1 – 4)
+## Quickstart (Phase 1 – 5)
 
 ### Prerequisites
 
@@ -80,13 +80,18 @@ curl -X POST http://localhost:8082/orders \
 make demo-down
 ```
 
-### 4. Run Tests
+### 4. Run Chaos Engineering & Consistency Audits
 
 ```bash
-# Fast unit tests (no Docker required)
+# Fast unit tests across all packages including chaos/harness & chaos/auditor
 make test
 
-# Full suite including containerized PostgreSQL + Kafka integration tests
+# Side-by-side containerized chaos scenarios (Naive Dual-Write vs. DualGuard Outbox)
+make chaos-naive
+make chaos-outbox
+
+# Full suite including containerized PostgreSQL, Kafka & Toxiproxy tests
+make test-chaos
 make test-integration
 ```
 
@@ -149,6 +154,7 @@ func placeOrder(ctx context.Context, pool *pgxpool.Pool, orderID string, amount 
 - [Repository Structure](docs/structure.md)
 - [Phase 1 Technical Explanation](docs/phases/explanation/phase-1.md)
 - [Phase 4 Technical Explanation](docs/phases/explanation/phase-4.md)
+- [Phase 5 Technical Explanation](docs/phases/explanation/phase-5.md)
 
 ---
 

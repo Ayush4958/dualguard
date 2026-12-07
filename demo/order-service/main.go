@@ -23,9 +23,14 @@ func main() {
 		dbURL        = flag.String("db", demokit.EnvOr("DATABASE_URL", "postgres://postgres:postgres@localhost:5432/dualguard?sslmode=disable"), "PostgreSQL connection URL")
 		brokersFlag  = flag.String("brokers", demokit.EnvOr("KAFKA_BROKERS", "localhost:9092"), "Comma-separated Kafka bootstrap servers")
 		topic        = flag.String("topic", demokit.EnvOr("KAFKA_TOPIC", "orders.placed"), "Kafka destination topic")
-		workers      = flag.Int("workers", demokit.EnvIntOr("RELAY_WORKERS", 2), "Embedded relay worker count")
-		pollInterval = flag.Duration("poll-interval", demokit.EnvDurationOr("POLL_INTERVAL", 50*time.Millisecond), "Relay idle poll interval")
-		enableRelay  = flag.Bool("enable-relay", demokit.EnvBoolOr("ENABLE_RELAY", true), "Run embedded outbox relay alongside HTTP API")
+		workers        = flag.Int("workers", demokit.EnvIntOr("RELAY_WORKERS", 2), "Embedded relay worker count")
+		pollInterval   = flag.Duration("poll-interval", demokit.EnvDurationOr("POLL_INTERVAL", 50*time.Millisecond), "Relay idle poll interval")
+		claimTimeout   = flag.Duration("claim-timeout", demokit.EnvDurationOr("CLAIM_TIMEOUT", relay.DefaultClaimTimeout), "Relay lease reclaim timeout")
+		publishTimeout = flag.Duration("publish-timeout", demokit.EnvDurationOr("RELAY_PUBLISH_TIMEOUT", relay.DefaultPublishTimeout), "Relay Kafka publish timeout")
+		maxRetries     = flag.Int("max-retries", demokit.EnvIntOr("RELAY_MAX_RETRIES", relay.DefaultMaxRetries), "Relay max publish retries before FAILED")
+		baseBackoff    = flag.Duration("base-backoff", demokit.EnvDurationOr("RELAY_BASE_BACKOFF", relay.DefaultBaseBackoff), "Relay retry base backoff")
+		maxBackoff     = flag.Duration("max-backoff", demokit.EnvDurationOr("RELAY_MAX_BACKOFF", relay.DefaultMaxBackoff), "Relay retry max backoff cap")
+		enableRelay    = flag.Bool("enable-relay", demokit.EnvBoolOr("ENABLE_RELAY", true), "Run embedded outbox relay alongside HTTP API")
 	)
 	flag.Parse()
 
@@ -69,6 +74,10 @@ func main() {
 			relay.WithDefaultTopic(*topic),
 			relay.WithWorkerCount(*workers),
 			relay.WithPollInterval(*pollInterval),
+			relay.WithClaimTimeout(*claimTimeout),
+			relay.WithPublishTimeout(*publishTimeout),
+			relay.WithMaxRetries(*maxRetries),
+			relay.WithBackoff(*baseBackoff, *maxBackoff),
 			relay.WithLogger(logger),
 		)
 		if err != nil {
