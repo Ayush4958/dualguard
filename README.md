@@ -23,13 +23,13 @@ DualGuard eliminates dual-writes by staging events inside the **exact same Postg
 | **Phase 1** | Canonical Event Envelope (`pkg/event`) & Outbox Writer (`pkg/outbox`) | **Complete & Verified** |
 | **Phase 2** | Polling Relay Engine & Compaction Sweeper (`internal/relay`) | **Complete & Verified** |
 | **Phase 3** | Idempotent Consumer SDK (`pkg/consumer`) | **Complete & Verified** |
-| **Phase 4** | Reference Apps — Naive vs. Resilient (`demo/`) | Planned ([Spec](docs/phases/phase-4-reference-apps.md)) |
+| **Phase 4** | Reference Apps — Naive vs. Resilient (`demo/`) | **Complete & Verified** |
 | **Phase 5** | Chaos Harness & Consistency Auditor (`chaos/`) | Planned ([Spec](docs/phases/phase-5-chaos-auditor.md)) |
 | **Phase 6** | OpenTelemetry, Prometheus/Grafana & Benchmarks (`benchmarks/`) | Planned ([Spec](docs/phases/phase-6-telemetry-benchmarks.md)) |
 
 ---
 
-## Quickstart (Phase 1 – 3)
+## Quickstart (Phase 1 – 4)
 
 ### Prerequisites
 
@@ -58,7 +58,29 @@ make run-relay
 make run-consumer
 ```
 
-### 3. Run Tests
+### 3. Run the 5-Container Reference Demo Stack (Resilient vs. Naive)
+
+```bash
+# Build and start Postgres (dualguard + dualguard_naive), Kafka KRaft,
+# order-service (:8081), shipping-service (:8083), and naive-service (:8082)
+make demo-up
+
+# Resilient path (Transactional Outbox + Relay + Idempotent Consumer)
+curl -X POST http://localhost:8081/orders \
+  -H "Content-Type: application/json" \
+  -d '{"customer_id":"cust-01","total_amount":149.50,"items":["item-A","item-B"]}'
+curl "http://localhost:8083/shipments"
+
+# Naive dual-write path (try CHAOS_DROP_RATE=1.0 or CHAOS_CRASH_EVERY_N=1)
+curl -X POST http://localhost:8082/orders \
+  -H "Content-Type: application/json" \
+  -d '{"customer_id":"cust-02","total_amount":75.00,"items":["item-C"]}'
+
+# Stop stack and remove volumes
+make demo-down
+```
+
+### 4. Run Tests
 
 ```bash
 # Fast unit tests (no Docker required)
@@ -126,6 +148,7 @@ func placeOrder(ctx context.Context, pool *pgxpool.Pool, orderID string, amount 
 - [High-Scale Evolution & Bottlenecks](docs/scalability.md)
 - [Repository Structure](docs/structure.md)
 - [Phase 1 Technical Explanation](docs/phases/explanation/phase-1.md)
+- [Phase 4 Technical Explanation](docs/phases/explanation/phase-4.md)
 
 ---
 

@@ -259,13 +259,13 @@ func produceEnvelopes(t *testing.T, brokers []string, topic string, envs ...even
 	}
 
 	var lastErr error
-	for attempt := 0; attempt < 15; attempt++ {
+	for attempt := 0; attempt < 40; attempt++ {
 		if err := w.WriteMessages(context.Background(), msgs...); err == nil {
 			return
 		} else {
 			lastErr = err
 		}
-		time.Sleep(200 * time.Millisecond)
+		time.Sleep(250 * time.Millisecond)
 	}
 	t.Fatalf("write kafka messages: %v", lastErr)
 }

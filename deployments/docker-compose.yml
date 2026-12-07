@@ -10,6 +10,7 @@ services:
       POSTGRES_DB: dualguard
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 5s
@@ -45,6 +46,92 @@ services:
       timeout: 15s
       retries: 10
       start_period: 25s
+
+  order-service:
+    build:
+      context: ..
+      dockerfile: deployments/Dockerfile
+      args:
+        TARGET_PKG: demo/order-service
+    container_name: dualguard-order-service
+    ports:
+      - "8081:8081"
+    environment:
+      HTTP_ADDR: ":8081"
+      DATABASE_URL: "postgres://postgres:postgres@postgres:5432/dualguard?sslmode=disable"
+      KAFKA_BROKERS: "kafka:29092"
+      KAFKA_TOPIC: "orders.placed"
+      RELAY_WORKERS: "2"
+      POLL_INTERVAL: "50ms"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8081/healthz >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+  shipping-service:
+    build:
+      context: ..
+      dockerfile: deployments/Dockerfile
+      args:
+        TARGET_PKG: demo/shipping-service
+    container_name: dualguard-shipping-service
+    ports:
+      - "8083:8083"
+    environment:
+      HTTP_ADDR: ":8083"
+      DATABASE_URL: "postgres://postgres:postgres@postgres:5432/dualguard?sslmode=disable"
+      KAFKA_BROKERS: "kafka:29092"
+      KAFKA_TOPIC: "orders.placed"
+      KAFKA_GROUP: "shipping-service"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8083/healthz >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+  naive-service:
+    build:
+      context: ..
+      dockerfile: deployments/Dockerfile
+      args:
+        TARGET_PKG: demo/naive
+    container_name: dualguard-naive-service
+    ports:
+      - "8082:8082"
+    environment:
+      HTTP_ADDR: ":8082"
+      DATABASE_URL: "postgres://postgres:postgres@postgres:5432/dualguard_naive?sslmode=disable"
+      KAFKA_BROKERS: "kafka:29092"
+      KAFKA_TOPIC: "orders.naive.placed"
+      KAFKA_GROUP: "naive-shipping-service"
+      WITH_CONSUMER: "true"
+      CHAOS_DELAY_MS: "${CHAOS_DELAY_MS:-0}"
+      CHAOS_CRASH_EVERY_N: "${CHAOS_CRASH_EVERY_N:-0}"
+      CHAOS_DROP_RATE: "${CHAOS_DROP_RATE:-0}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8082/healthz >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
 
 volumes:
   pgdata:

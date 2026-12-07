@@ -451,3 +451,27 @@ func TestStart_ProcessesQueueAndClosesCleanly(t *testing.T) {
 		t.Fatalf("expected exactly 2 unique processed events, got %d", len(processed))
 	}
 }
+
+func TestCloseBeforeStart_ReturnsCleanly(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Logger = quietLogger()
+	c, err := newBaseConsumer(&fakeTxRunner{}, &fakeDedupStore{}, "grp-lazy", cfg)
+	if err != nil {
+		t.Fatalf("newBaseConsumer: %v", err)
+	}
+	c.readerCfg = &kafka.ReaderConfig{
+		Brokers: []string{"127.0.0.1:9092"},
+		GroupID: "grp-lazy",
+		Topic:   "orders.placed",
+	}
+	c.Register("OrderPlaced", func(_ context.Context, _ pgx.Tx, _ event.Envelope) error {
+		return nil
+	})
+
+	if err := c.Close(); err != nil {
+		t.Fatalf("Close before Start returned error: %v", err)
+	}
+	if err := c.Start(context.Background()); err != nil {
+		t.Fatalf("Start after Close returned error: %v", err)
+	}
+}

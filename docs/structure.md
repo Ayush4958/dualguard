@@ -38,19 +38,32 @@ dualguard/
 │       └── main.go
 │
 ├── demo/
+│   ├── internal/
+│   │   └── demokit/
+│   │       ├── domain.go
+│   │       ├── domain_test.go
+│   │       ├── http.go
+│   │       ├── kafka.go
+│   │       └── schema.go
 │   ├── naive/
-│   │   └── main.go
+│   │   ├── main.go
+│   │   └── main_test.go
 │   ├── order-service/
 │   │   ├── handler.go
+│   │   ├── handler_test.go
 │   │   ├── main.go
 │   │   └── model.go
 │   └── shipping-service/
 │       ├── handler.go
+│       ├── handler_test.go
 │       ├── main.go
 │       └── model.go
 │
 ├── deployments/
+│   ├── Dockerfile
 │   ├── docker-compose.yml
+│   ├── postgres/
+│   │   └── init.sql
 │   ├── grafana/
 │   │   ├── dashboards/
 │   │   │   ├── chaos-test.json
@@ -87,7 +100,8 @@ dualguard/
 │       └── plans/
 │           ├── phase-1-plan.md
 │           ├── phase-2-plan.md
-│           └── phase-3-plan.md
+│           ├── phase-3-plan.md
+│           └── phase-4-plan.md
 │
 ├── internal/
 │   ├── relay/
@@ -199,9 +213,10 @@ Minimal test fixtures for benchmarking and chaos verification.
 
 | Path | Type | Purpose |
 |---|---|---|
-| `demo/naive/main.go` | Go Binary Entry | Broken sequential dual-write implementation (DB write $\rightarrow$ Kafka publish). |
-| `demo/order-service/*` | Go Binary Entry / Handlers | Producer HTTP API inserting orders and writing outbox records atomically. |
-| `demo/shipping-service/*` | Go Binary Entry / Handlers | Consumer service processing shipments via `pkg/consumer` deduplication. |
+| `demo/internal/demokit/*` | Go Internal Package | Shared domain models, `amount`/`total_amount` request parser, idempotent DDL helpers, and Kafka topic readiness checks. |
+| `demo/naive/*` | Go Binary Entry / Tests | Broken sequential dual-write baseline (`:8082`) with `CHAOS_DELAY_MS`, `CHAOS_CRASH_EVERY_N`, and `CHAOS_DROP_RATE` fault hooks. |
+| `demo/order-service/*` | Go Binary Entry / Handlers | Resilient producer HTTP API (`:8081`) inserting orders and outbox records atomically with embedded `internal/relay`. |
+| `demo/shipping-service/*` | Go Binary Entry / Handlers | Resilient consumer service (`:8083`) processing shipments via `pkg/consumer` deduplication. |
 
 ---
 
@@ -230,7 +245,9 @@ Automated verification suite.
 ### `deployments/` — Local Environment & Observability
 | Path | Type | Purpose |
 |---|---|---|
-| `deployments/docker-compose.yml` | Docker Compose (YAML) | Spins up PostgreSQL 16, Kafka 3.x, Toxiproxy, Prometheus, and Grafana. |
+| `deployments/Dockerfile` | Dockerfile (Multi-stage) | Parameterized zero-CGo static Alpine builder (`ARG TARGET_PKG`) for demo services. |
+| `deployments/postgres/init.sql` | SQL Init Script | Initializes both `dualguard` (resilient) and `dualguard_naive` (naive baseline) databases. |
+| `deployments/docker-compose.yml` | Docker Compose (YAML) | Spins up PostgreSQL 16, Kafka 3.8 KRaft, `order-service`, `shipping-service`, and `naive-service`. |
 | `deployments/prometheus/prometheus.yml` | Prometheus Config (YAML) | Scrape jobs for order-service, shipping-service, and relay metrics. |
 | `deployments/grafana/dashboards/*.json` | Grafana JSON | Pre-configured dashboards: outbox lag, throughput, and live chaos telemetry. |
 | `deployments/grafana/provisioning/*/*.yml` | Grafana Config (YAML) | Auto-provisions Prometheus datasource and dashboard configurations on boot. |

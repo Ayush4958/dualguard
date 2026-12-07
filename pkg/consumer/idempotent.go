@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -37,6 +38,9 @@ type messageReader interface {
 
 type idempotentConsumer struct {
 	runner     txRunner
+	readerCfg  *kafka.ReaderConfig
+	brokers    []string
+	topic      string
 	reader     messageReader
 	store      DedupStore
 	serializer event.Serializer
@@ -45,6 +49,7 @@ type idempotentConsumer struct {
 
 	mu       sync.RWMutex
 	handlers map[string]HandlerFunc
+	closed   bool
 
 	closeOnce sync.Once
 	closeErr  error
@@ -82,26 +87,44 @@ func New(pool *pgxpool.Pool, brokers []string, groupID, topic string, opts ...Op
 		return nil, err
 	}
 
-	reader := kafka.NewReader(kafka.ReaderConfig{
-		Brokers:        brokers,
-		GroupID:        groupID,
-		Topic:          topic,
-		StartOffset:    kafka.FirstOffset,
-		CommitInterval: 0, // Synchronous post-DB-commit offset tracking only.
-		MinBytes:       1,
-		MaxBytes:       10e6,
-		MaxWait:        500 * time.Millisecond,
-	})
+	readerCfg := kafka.ReaderConfig{
+		Brokers:                append([]string(nil), brokers...),
+		GroupID:                groupID,
+		Topic:                  topic,
+		StartOffset:            kafka.FirstOffset,
+		CommitInterval:         0, // Synchronous post-DB-commit offset tracking only.
+		MinBytes:               1,
+		MaxBytes:               10e6,
+		MaxWait:                500 * time.Millisecond,
+		WatchPartitionChanges:  true,
+		PartitionWatchInterval: 2 * time.Second,
+	}
 
-	return newWithDeps(pool, reader, store, groupID, cfg)
+	c, err := newBaseConsumer(pool, store, groupID, cfg)
+	if err != nil {
+		return nil, err
+	}
+	c.readerCfg = &readerCfg
+	c.brokers = readerCfg.Brokers
+	c.topic = topic
+	return c, nil
 }
 
 func newWithDeps(runner txRunner, reader messageReader, store DedupStore, groupID string, cfg Config) (*idempotentConsumer, error) {
-	if runner == nil {
-		return nil, fmt.Errorf("consumer: tx runner is nil")
-	}
 	if reader == nil {
 		return nil, fmt.Errorf("consumer: message reader is nil")
+	}
+	c, err := newBaseConsumer(runner, store, groupID, cfg)
+	if err != nil {
+		return nil, err
+	}
+	c.reader = reader
+	return c, nil
+}
+
+func newBaseConsumer(runner txRunner, store DedupStore, groupID string, cfg Config) (*idempotentConsumer, error) {
+	if runner == nil {
+		return nil, fmt.Errorf("consumer: tx runner is nil")
 	}
 	if store == nil {
 		return nil, fmt.Errorf("consumer: dedup store is nil")
@@ -115,7 +138,6 @@ func newWithDeps(runner txRunner, reader messageReader, store DedupStore, groupI
 
 	return &idempotentConsumer{
 		runner:     runner,
-		reader:     reader,
 		store:      store,
 		serializer: event.JSONSerializer{},
 		groupID:    groupID,
@@ -149,6 +171,15 @@ func (c *idempotentConsumer) Start(ctx context.Context) error {
 		return fmt.Errorf("consumer: no event handlers registered")
 	}
 
+	reader, err := c.acquireReader(ctx)
+	if err != nil {
+		_ = c.Close()
+		return err
+	}
+	if reader == nil {
+		return nil
+	}
+
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
@@ -166,7 +197,7 @@ func (c *idempotentConsumer) Start(ctx context.Context) error {
 			return nil
 		}
 
-		msg, err := c.reader.FetchMessage(ctx)
+		msg, err := reader.FetchMessage(ctx)
 		if err != nil {
 			if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, io.EOF) {
 				return nil
@@ -183,11 +214,53 @@ func (c *idempotentConsumer) Start(ctx context.Context) error {
 	}
 }
 
+func (c *idempotentConsumer) acquireReader(ctx context.Context) (messageReader, error) {
+	c.mu.RLock()
+	existing := c.reader
+	closed := c.closed
+	cfg := c.readerCfg
+	c.mu.RUnlock()
+	if closed {
+		return nil, nil
+	}
+	if existing != nil {
+		return existing, nil
+	}
+	if cfg == nil {
+		return nil, fmt.Errorf("consumer: message reader is nil")
+	}
+
+	waitForTopicPartitions(ctx, c.brokers, c.topic, c.cfg.Logger)
+	if ctx.Err() != nil {
+		return nil, nil
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil, nil
+	}
+	if c.reader == nil {
+		c.reader = kafka.NewReader(*cfg)
+	}
+	return c.reader, nil
+}
+
+func (c *idempotentConsumer) currentReader() messageReader {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.reader
+}
+
 // Close closes the underlying Kafka reader idempotently.
 func (c *idempotentConsumer) Close() error {
 	c.closeOnce.Do(func() {
-		if c.reader != nil {
-			c.closeErr = c.reader.Close()
+		c.mu.Lock()
+		c.closed = true
+		r := c.reader
+		c.mu.Unlock()
+		if r != nil {
+			c.closeErr = r.Close()
 		}
 	})
 	return c.closeErr
@@ -311,7 +384,11 @@ func (c *idempotentConsumer) commitOffset(ctx context.Context, msg kafka.Message
 	commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.cfg.CommitTimeout)
 	defer cancel()
 
-	if err := c.reader.CommitMessages(commitCtx, msg); err != nil {
+	r := c.currentReader()
+	if r == nil {
+		return fmt.Errorf("consumer: message reader is nil")
+	}
+	if err := r.CommitMessages(commitCtx, msg); err != nil {
 		return fmt.Errorf("consumer: commit kafka offset (partition=%d offset=%d): %w", msg.Partition, msg.Offset, err)
 	}
 	return nil
@@ -369,4 +446,49 @@ func sleepWithContext(ctx context.Context, d time.Duration) bool {
 	case <-timer.C:
 		return true
 	}
+}
+
+// waitForTopicPartitions blocks until the target Kafka topic reports at least one
+// partition with an elected leader, preventing kafka-go ConsumerGroup from locking
+// its initial generation onto an empty partition assignment when a topic is auto-created.
+func waitForTopicPartitions(ctx context.Context, brokers []string, topic string, logger *slog.Logger) {
+	if len(brokers) == 0 || topic == "" {
+		return
+	}
+	dialer := &kafka.Dialer{Timeout: 3 * time.Second}
+	warned := false
+	for attempt := 0; ctx.Err() == nil; attempt++ {
+		if topicHasElectedPartitions(ctx, dialer, brokers, topic) {
+			return
+		}
+		if !warned && attempt >= 20 && logger != nil {
+			logger.Warn("waiting for Kafka topic partitions before joining consumer group", "topic", topic)
+			warned = true
+		}
+		if !sleepWithContext(ctx, 250*time.Millisecond) {
+			return
+		}
+	}
+}
+
+func topicHasElectedPartitions(ctx context.Context, dialer *kafka.Dialer, brokers []string, topic string) bool {
+	for _, broker := range brokers {
+		conn, err := dialer.DialContext(ctx, "tcp", broker)
+		if err != nil {
+			continue
+		}
+		_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+		parts, err := conn.ReadPartitions(topic)
+		_ = conn.Close()
+		if err != nil || len(parts) == 0 {
+			continue
+		}
+		for _, p := range parts {
+			if p.Leader.ID < 0 {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }

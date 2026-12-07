@@ -1,4 +1,4 @@
-.PHONY: up down down-clean migrate-up migrate-down migrate-consumer-up migrate-consumer-down test test-unit test-integration test-all test-event test-outbox test-relay test-consumer seed-outbox run-relay run-consumer build clean
+.PHONY: up demo-up demo-down demo-logs down down-clean migrate-up migrate-down migrate-consumer-up migrate-consumer-down test test-unit test-integration test-all test-event test-outbox test-relay test-consumer seed-outbox run-relay run-consumer build clean
 
 # Infrastructure
 COMPOSE_FILE := deployments/docker-compose.yml
@@ -10,9 +10,21 @@ OUTBOX_MIGRATIONS_PATH := pkg/outbox/migrations
 CONSUMER_MIGRATIONS_PATH := pkg/consumer/migrations
 RACE ?= -race
 
-## Start infrastructure (PostgreSQL + Apache Kafka KRaft)
+## Start core infrastructure (PostgreSQL + Apache Kafka KRaft)
 up:
-	docker compose -f $(COMPOSE_FILE) up -d --wait
+	docker compose -f $(COMPOSE_FILE) up -d --wait postgres kafka
+
+## Build and start full 5-container demo stack (infra + order-service + shipping-service + naive-service)
+demo-up:
+	docker compose -f $(COMPOSE_FILE) up -d --build --wait
+
+## Stop the full 5-container demo stack and remove volumes
+demo-down:
+	docker compose -f $(COMPOSE_FILE) down -v
+
+## Tail logs of the demo application containers
+demo-logs:
+	docker compose -f $(COMPOSE_FILE) logs -f order-service shipping-service naive-service
 
 ## Stop infrastructure
 down:
