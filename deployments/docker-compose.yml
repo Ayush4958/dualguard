@@ -63,6 +63,7 @@ services:
       KAFKA_TOPIC: "orders.placed"
       RELAY_WORKERS: "2"
       POLL_INTERVAL: "50ms"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:-}"
     depends_on:
       postgres:
         condition: service_healthy
@@ -90,6 +91,7 @@ services:
       KAFKA_BROKERS: "kafka:29092"
       KAFKA_TOPIC: "orders.placed"
       KAFKA_GROUP: "shipping-service"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:-}"
     depends_on:
       postgres:
         condition: service_healthy
@@ -121,6 +123,7 @@ services:
       CHAOS_DELAY_MS: "${CHAOS_DELAY_MS:-0}"
       CHAOS_CRASH_EVERY_N: "${CHAOS_CRASH_EVERY_N:-0}"
       CHAOS_DROP_RATE: "${CHAOS_DROP_RATE:-0}"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:-}"
     depends_on:
       postgres:
         condition: service_healthy
@@ -154,6 +157,70 @@ services:
       retries: 10
       start_period: 5s
 
+  jaeger:
+    image: jaegertracing/all-in-one:1.62.0
+    container_name: dualguard-jaeger
+    profiles: ["telemetry"]
+    ports:
+      - "16686:16686"
+      - "4317:4317"
+      - "4318:4318"
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    container_name: dualguard-prometheus
+    profiles: ["telemetry"]
+    ports:
+      - "9090:9090"
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--web.enable-lifecycle"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prom_data:/prometheus
+    depends_on:
+      order-service:
+        condition: service_healthy
+      shipping-service:
+        condition: service_healthy
+      naive-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:9090/-/ready >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+      start_period: 5s
+
+  grafana:
+    image: grafana/grafana:11.6.0
+    container_name: dualguard-grafana
+    profiles: ["telemetry"]
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: "admin"
+      GF_SECURITY_ADMIN_PASSWORD: "admin"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/health >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+      start_period: 10s
+
 volumes:
   pgdata:
   kafkadata:
+  prom_data:
+  grafana_data:

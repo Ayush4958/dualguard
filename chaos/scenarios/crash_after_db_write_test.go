@@ -93,7 +93,9 @@ func TestChaos_CrashAfterDBWrite_Outbox(t *testing.T) {
 		t.Fatalf("ensure resilient topic: %v", err)
 	}
 
-	orderProc, orderURL := startOrderService(t, pc, topic, true)
+	orderProc, orderURL := startOrderService(t, pc, topic, true,
+		"CLAIM_TIMEOUT=5s",
+	)
 	shipProc, _ := startShippingService(t, pc, topic, group)
 	startedAt := time.Now().UTC()
 
@@ -146,7 +148,8 @@ func TestChaos_CrashAfterDBWrite_Outbox(t *testing.T) {
 	_ = shipProc.Stop(3 * time.Second)
 
 	if err != nil || !rec.Passed || rec.Discrepancy != 0 {
-		t.Fatalf("resilient outbox failed consistency after SIGKILL crashes (err=%v): %+v", err, rec)
+		t.Fatalf("resilient outbox failed consistency after SIGKILL crashes (err=%v): %+v\n--- order-service logs ---\n%s\n--- shipping-service logs ---\n%s",
+			err, rec, orderProc.Logs(), shipProc.Logs())
 	}
 	if rec.CommittedOrders < int64(total) {
 		t.Fatalf("expected >= %d committed orders, got %d", total, rec.CommittedOrders)

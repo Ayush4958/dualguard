@@ -40,6 +40,7 @@ type Config struct {
 	IgnoreUnknownEvents bool
 	DeadLetterHandler   DeadLetterHandler
 	Logger              *slog.Logger
+	Observer            Observer
 }
 
 // DefaultConfig returns production-safe defaults for the Idempotent Consumer.
@@ -89,6 +90,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Logger == nil {
 		c.Logger = slog.Default()
+	}
+	if c.Observer == nil {
+		c.Observer = noopObserver{}
 	}
 	return nil
 }

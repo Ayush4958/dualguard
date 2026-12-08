@@ -24,11 +24,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/segmentio/kafka-go"
 	"github.com/testcontainers/testcontainers-go"
-	kafkacontainer "github.com/testcontainers/testcontainers-go/modules/kafka"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
 
 	"dualguard/internal/relay"
+	"dualguard/internal/testinfra"
 	"dualguard/pkg/event"
 	"dualguard/pkg/outbox"
 )
@@ -63,21 +63,13 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 
-	kafkaContainer, err := kafkacontainer.Run(ctx,
-		"confluentinc/confluent-local:7.5.0",
-		kafkacontainer.WithClusterID("dualguard-test-cluster"),
-		testcontainers.WithWaitStrategyAndDeadline(
-			240*time.Second,
-			wait.ForLog(".*Transitioning from RECOVERY to RUNNING.*").
-				AsRegexp().
-				WithStartupTimeout(240*time.Second),
-		),
-	)
+	kafkaContainer, brokers, err := testinfra.StartApacheKafka(ctx)
 	if err != nil {
 		_ = pgContainer.Terminate(ctx)
 		fmt.Fprintf(os.Stderr, "failed to start kafka container: %v\n", err)
 		os.Exit(1)
 	}
+	sharedBrokers = brokers
 
 	cleanup := func() {
 		if sharedPool != nil {
@@ -98,13 +90,6 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		cleanup()
 		fmt.Fprintf(os.Stderr, "pgxpool.New: %v\n", err)
-		os.Exit(1)
-	}
-
-	sharedBrokers, err = kafkaContainer.Brokers(ctx)
-	if err != nil {
-		cleanup()
-		fmt.Fprintf(os.Stderr, "kafka brokers: %v\n", err)
 		os.Exit(1)
 	}
 
@@ -198,12 +183,21 @@ func createTopic(t *testing.T, broker, topic string, partitions int) {
 		t.Fatalf("create topic %s: %v", topic, createErr)
 	}
 
-	// Wait until all partition leaders are visible in cluster metadata.
-	deadline := time.Now().Add(10 * time.Second)
+	// Wait until all partition leaders are elected and visible in cluster metadata.
+	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		parts, err := conn.ReadPartitions(topic)
 		if err == nil && len(parts) == partitions {
-			return
+			allReady := true
+			for _, p := range parts {
+				if p.Leader.ID < 0 {
+					allReady = false
+					break
+				}
+			}
+			if allReady {
+				return
+			}
 		}
 		time.Sleep(50 * time.Millisecond)
 	}

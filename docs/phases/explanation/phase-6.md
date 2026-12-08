@@ -1,0 +1,42 @@
+# Phase 6 Explanation: Telemetry, Observability & Containerized Benchmarks
+
+## 1. What Was Built
+1. **Decoupled Core Instrumentation (`pkg/outbox/`, `internal/relay/`, `pkg/consumer/`):**
+   - `pkg/outbox/trace.go` & `writer.go`: Added `injectTraceHeaders(ctx, evt.Headers)` so every enqueued outbox event clones caller headers (avoiding caller map mutation and `nil` `MapCarrier` panics) and injects active OpenTelemetry W3C `traceparent` / `baggage` headers into `outbox_events.headers` (`JSONB`) inside the producer's ACID transaction.
+   - `internal/relay/observer.go`, `trace.go`, `options.go`, `relay.go`: Added dependency-free `relay.Observer` callbacks (`OnPublishBatch`, `OnEventPublished`, `OnEventFailed`, `OnStaleReclaim`), `WithObserver`, and `startPublishBatchSpan` producer spans linking all constituent batched records via `trace.WithLinks(...)`.
+   - `pkg/consumer/observer.go`, `trace.go`, `options.go`, `idempotent.go`: Added `consumer.Observer` (`OnProcessed`, `OnDedupHit`, `OnError`), `WithObserver`, and `startProcessSpan` extracting W3C context from Kafka `msg.Headers` (fallback) overridden by authoritative JSON `Envelope.Headers` so `consumer.process` spans inherit the originating HTTP trace ID across PostgreSQL and Kafka hops.
+2. **Telemetry Package & Tests (`internal/telemetry/`):**
+   - `tracing.go`: Configured global `TraceContext` + `Baggage` propagators, service-scoped `TracerProvider` with optional `OTEL_EXPORTER_OTLP_ENDPOINT` OTLP/gRPC batch exporter (`InitTracing`), and `HTTPMiddleware` exposing `X-Trace-ID`, normalizing `/orders/:id` routes to prevent label cardinality explosion, and bypassing `/metrics` + `/healthz` scrapes.
+   - `metrics.go`: Implemented `Metrics` with isolated `prometheus.Registry`, `NewRelayObserver`, `NewConsumerObserver`, and `StartOutboxLagCollector` polling `outbox_events` queue depths (`PENDING`, `IN_FLIGHT`, `FAILED`) plus `dualguard_outbox_oldest_pending_age_seconds` and explicitly resetting absent status buckets to `0`.
+   - `telemetry_test.go`: Verified W3C `traceparent` round-trip trace ID continuity across HTTP $\rightarrow$ Envelope/Kafka $\rightarrow$ Consumer, nil-map carrier safety, local provider fallback without an endpoint, Prometheus collector increments via `testutil`, and HTTP `/metrics` exposition output.
+3. **Service Wiring, Connection Warmup & Load Generator (`demo/`, `cmd/relay/`, `scripts/`):**
+   - `demo/order-service/`, `demo/shipping-service/`, `demo/naive/`, `cmd/relay/main.go` & `main_test.go`: Wired `InitTracing`, `/metrics` exposition, `HTTPMiddleware`, relay/consumer observers, `StartOutboxLagCollector`, `dualguard_naive_orders_total` (`committed`, `dropped`, `publish_failed`, `db_error`, `shipment_created`), and optional `--metrics-addr` (`METRICS_ADDR`, default `:9091`) on `cmd/relay` with unit-tested `/metrics` + `/healthz` handlers.
+   - `demo/internal/demokit/schema.go` & `demo/order-service/main.go`: Pre-warmed `pgxpool` connections (`MinConns=4`, `MaxConns=16`) and ensured Kafka topic partition readiness asynchronously without blocking order HTTP availability.
+   - `scripts/load_gen.go`: Implemented standalone (`//go:build ignore`) concurrent HTTP load generator with dedicated per-request timeouts so stop-at-duration drains in-flight commits cleanly, targeting `order-service` and optionally mirroring traffic to `naive-service`.
+4. **Telemetry Compose Profile, Dashboards & Cached Builds (`deployments/`, `Makefile`):**
+   - `deployments/docker-compose.yml`: Added profile-isolated (`profiles: ["telemetry"]`) `jaeger`, `prometheus`, and `grafana` containers, preserving lean `make up` and `make demo-up`.
+   - `deployments/prometheus/prometheus.yml` & `deployments/grafana/`: Configured 5s scrape targets (`order-service:8081`, `shipping-service:8083`, `naive-service:8082`, `prometheus`), Prometheus/Jaeger datasources (`uid: prometheus` / `uid: jaeger`), and pre-provisioned `DualGuard vs Naive Consistency & Latency` (`consistency.json`) and `DualGuard Relay Health & Chaos Resilience` (`chaos-test.json`) dashboards.
+   - `deployments/Dockerfile` & `Makefile`: Added BuildKit `--mount=type=cache` (`/go/pkg/mod` and `/root/.cache/go-build`), `-p 2 -ldflags="-s -w"`, sequential `demo-build`, plus `make telemetry-up`, `make telemetry-down`, and `make bench`.
+5. **Containerized Benchmarks & Shared Kafka Test Infra (`benchmarks/`, `internal/testinfra/`):**
+   - `internal/testinfra/kafka.go`: Unified `pkg/outbox`, `internal/relay`, `pkg/consumer`, and `benchmarks` onto one shared `apache/kafka:3.8.1` KRaft Testcontainer helper (`StartApacheKafka`) with RPC readiness verification (`kafka-broker-api-versions.sh`), eliminating `confluent-local:7.5.0`.
+   - `benchmarks/bench_suite_test.go`: `//go:build integration` harness bootstrapping shared `postgres:16-alpine` and `apache/kafka:3.8.1` via `internal/testinfra` with optional `BENCH_DATABASE_URL` / `BENCH_KAFKA_BROKERS` override.
+   - `throughput_test.go` & `latency_test.go`: Benchmarked `Batch50`, `Batch100`, `Batch500` outbox relay draining via `pgx.CopyFrom` seeding and `BenchmarkEndToEndLatency_P99` across `outbox` $\rightarrow$ `relay` $\rightarrow$ `kafka` $\rightarrow$ `consumer` (using a post-rebalance sentinel warmup event).
+
+---
+
+## 2. Why It Is Needed
+1. **Bridging Async Trace Discontinuity:** Standard HTTP-only tracing ends when a transaction commits to `outbox_events`. Persisting W3C headers inside `outbox_events.headers` and forwarding them to Kafka ensures distributed Jaeger traces link incoming `POST /orders` spans directly to asynchronous `consumer.process` spans, while `relay.publish_batch` uses OpenTelemetry Span Links to reference heterogeneous batch origins.
+2. **Preventing Benchmark Observer Bias:** Initial `make bench` runs polled `SELECT COUNT(*) FROM outbox_events WHERE status = 'PUBLISHED'` every `5ms` inside `waitForOutboxDrained`, creating $O(N)$ index-scan saturation that degraded `Batch100` (`2,370 events/sec`) and `Batch500` (`2,440 events/sec`) below `Batch50` (`2,977 events/sec`). Replacing the poll check with $O(1)$ partial-index existence checks (`NOT EXISTS ... PENDING` AND `NOT EXISTS ... IN_FLIGHT`) eliminated measurement contention and revealed true batch scaling (`2,600` $\rightarrow$ `3,682` $\rightarrow$ `8,877 events/sec`).
+3. **Eliminating BuildKit Parallel Swap Thrashing:** Concurrent uncached `docker compose build` runs compiled `grpc` + `otel` + `prometheus` 3 times in parallel inside 4,918 MB WSL2 RAM, stalling at `>8m`. BuildKit cache mounts plus sequential `demo-build` cut subsequent service builds (`shipping-service`) down to `3.7s`.
+
+---
+
+## 3. Verification & Empirical Results
+- **Unit + Race Suite (`go test -race -count=1 ./...`):** All 12 test packages passed cleanly under `-race`, including `internal/telemetry` and `cmd/relay` (`TestNewMetricsHandler_MetricsAndHealthz`, `TestRelayCLIHelpers`).
+- **Full Integration & Chaos Suites (`go test -v -race -tags=integration -p 1 -count=1 ./pkg/outbox/... ./internal/relay/... ./pkg/consumer/... ./chaos/...`):** All 6 test packages (`pkg/outbox`, `internal/relay`, `pkg/consumer`, `chaos/auditor`, `chaos/harness`, `chaos/scenarios`) passed under `-race` against `postgres:16-alpine`, `apache/kafka:3.8.1`, and `toxiproxy:2.12.0` (including `TestRelay_StaleInFlightRecovery` in `0.43s` and `TestChaos_CrashAfterDBWrite_Outbox` in `5.92s` with `20/20` orders consistent).
+- **Telemetry Compose Stack (`make telemetry-up` $\rightarrow$ `load_gen.go` $\rightarrow$ `make telemetry-down`):** Verified `198/198` HTTP `201` requests on `order-service` (`0` failed, `0` HTTP `500`s) and `165/165` on `naive-service` (`0` DB errors), Prometheus targets `up` across all 4 scrape jobs, Grafana `11.6.0` dashboards loaded (`dualguard-consistency`, `dualguard-chaos`), and Jaeger `/api/services` reporting `["order-service","shipping-service"]`.
+- **Containerized Benchmarks (`make bench`, AMD Ryzen 3 7320U, WSL2 Docker):**
+  - `BenchmarkEndToEndLatency_P99-8` (`483` samples): **`p50 = 20.31 ms`**, **`p95 = 23.83 ms`**, **`p99 = 72.85 ms`** (`45.61 events/sec` unpipelined sequential)
+  - `BenchmarkOutboxThroughput_Batch50-8` (`90,438` events): **`2,600 events/sec`** (`384,542 ns/op`)
+  - `BenchmarkOutboxThroughput_Batch100-8` (`169,112` events): **`3,682 events/sec`** (`271,568 ns/op`)
+  - `BenchmarkOutboxThroughput_Batch500-8` (`312,880` events): **`8,877 events/sec`** (`112,648 ns/op`)

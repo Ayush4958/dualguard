@@ -4,10 +4,13 @@ ARG TARGET_PKG
 WORKDIR /src
 
 COPY go.mod go.sum ./
-RUN go mod download
+RUN --mount=type=cache,target=/go/pkg/mod \
+    go mod download
 
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -o /app/service ./${TARGET_PKG}
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=linux go build -p 2 -ldflags="-s -w" -o /app/service ./${TARGET_PKG}
 
 FROM alpine:3.20
 

@@ -25,7 +25,7 @@ DualGuard eliminates dual-writes by staging events inside the **exact same Postg
 | **Phase 3** | Idempotent Consumer SDK (`pkg/consumer`) | **Complete & Verified** |
 | **Phase 4** | Reference Apps — Naive vs. Resilient (`demo/`) | **Complete & Verified** |
 | **Phase 5** | Chaos Harness & Consistency Auditor (`chaos/`) | **Complete & Verified** |
-| **Phase 6** | OpenTelemetry, Prometheus/Grafana & Benchmarks (`benchmarks/`) | Planned ([Spec](docs/phases/phase-6-telemetry-benchmarks.md)) |
+| **Phase 6** | OpenTelemetry, Prometheus/Grafana & Benchmarks (`benchmarks/`) | **Complete & Verified** ([Spec](docs/phases/phase-6-telemetry-benchmarks.md) \| [Plan](docs/phases/plans/phase-6-plan.md) \| **8,877 events/sec**, **20.31ms p50** / **72.85ms p99**) |
 
 ---
 
@@ -155,6 +155,7 @@ func placeOrder(ctx context.Context, pool *pgxpool.Pool, orderID string, amount 
 - [Phase 1 Technical Explanation](docs/phases/explanation/phase-1.md)
 - [Phase 4 Technical Explanation](docs/phases/explanation/phase-4.md)
 - [Phase 5 Technical Explanation](docs/phases/explanation/phase-5.md)
+- [Phase 6 Technical Explanation](docs/phases/explanation/phase-6.md)
 
 ---
 

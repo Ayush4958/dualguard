@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"dualguard/demo/internal/demokit"
+	"dualguard/internal/telemetry"
 	"dualguard/pkg/event"
 	"dualguard/pkg/outbox"
 )
@@ -18,9 +19,10 @@ import (
 // OrderHandler serves the resilient order placement HTTP endpoints using
 // DualGuard's Transactional Outbox writer.
 type OrderHandler struct {
-	pool   *pgxpool.Pool
-	writer outbox.Writer
-	logger *slog.Logger
+	pool    *pgxpool.Pool
+	writer  outbox.Writer
+	logger  *slog.Logger
+	metrics *telemetry.Metrics
 }
 
 // NewOrderHandler constructs an OrderHandler.
@@ -35,13 +37,21 @@ func NewOrderHandler(pool *pgxpool.Pool, writer outbox.Writer, logger *slog.Logg
 	}
 }
 
-// Routes registers HTTP handlers on an http.ServeMux.
+// SetMetrics attaches Prometheus collectors to the handler.
+func (h *OrderHandler) SetMetrics(m *telemetry.Metrics) {
+	h.metrics = m
+}
+
+// Routes registers HTTP handlers on an http.ServeMux wrapped with OpenTelemetry middleware.
 func (h *OrderHandler) Routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /orders", h.CreateOrder)
 	mux.HandleFunc("GET /orders/{id}", h.GetOrder)
 	mux.HandleFunc("GET /healthz", demokit.HealthHandler(h.pool))
-	return mux
+	if h.metrics != nil {
+		mux.Handle("GET /metrics", h.metrics.Handler())
+	}
+	return telemetry.HTTPMiddleware("order-service", h.metrics, mux)
 }
 
 // CreateOrder atomically inserts the order into PostgreSQL and stages an
@@ -83,6 +93,7 @@ func (h *OrderHandler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 		demokit.WriteError(w, http.StatusInternalServerError, "failed to place order")
 		return
 	}
+	h.metrics.IncOutboxEnqueued(evt.EventType)
 
 	h.logger.Info("order placed atomically with outbox event",
 		"order_id", order.ID,

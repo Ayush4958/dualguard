@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"dualguard/demo/internal/demokit"
+	"dualguard/internal/telemetry"
 	"dualguard/pkg/consumer"
 )
 
@@ -37,6 +38,20 @@ func main() {
 	}
 	defer pool.Close()
 
+	metrics := telemetry.MustNewMetrics()
+	shutdownTracing, err := telemetry.InitTracing(ctx, "shipping-service")
+	if err != nil {
+		logger.Error("failed to initialize OpenTelemetry tracing", "error", err)
+		os.Exit(1)
+	}
+	defer func() {
+		flushCtx, flushCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer flushCancel()
+		if err := shutdownTracing(flushCtx); err != nil {
+			logger.Warn("tracing shutdown warning", "error", err)
+		}
+	}()
+
 	if err := demokit.EnsureShipmentsTable(ctx, pool); err != nil {
 		logger.Error("failed to ensure shipments table", "error", err)
 		os.Exit(1)
@@ -47,11 +62,13 @@ func main() {
 	}
 
 	handler := NewShipmentHandler(pool, logger)
+	handler.SetMetrics(metrics)
 	brokers := demokit.SplitCSV(*brokersFlag)
 
 	c, err := consumer.New(pool, brokers, *groupID, *topic,
 		consumer.WithLogger(logger),
 		consumer.WithIgnoreUnknownEvents(true),
+		consumer.WithObserver(telemetry.NewConsumerObserver(metrics)),
 	)
 	if err != nil {
 		logger.Error("failed to initialize idempotent consumer", "error", err)

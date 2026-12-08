@@ -13,6 +13,7 @@ dualguard/
 ├── go.sum
 │
 ├── benchmarks/
+│   ├── bench_suite_test.go
 │   ├── latency_test.go
 │   └── throughput_test.go
 │
@@ -38,7 +39,8 @@ dualguard/
 │
 ├── cmd/
 │   └── relay/
-│       └── main.go
+│       ├── main.go
+│       └── main_test.go
 │
 ├── demo/
 │   ├── internal/
@@ -105,21 +107,27 @@ dualguard/
 │           ├── phase-2-plan.md
 │           ├── phase-3-plan.md
 │           ├── phase-4-plan.md
-│           └── phase-5-plan.md
+│           ├── phase-5-plan.md
+│           └── phase-6-plan.md
 │
 ├── internal/
 │   ├── relay/
 │   │   ├── cleaner.go
 │   │   ├── marker.go
+│   │   ├── observer.go
 │   │   ├── options.go
 │   │   ├── poller.go
 │   │   ├── publisher.go
 │   │   ├── relay.go
 │   │   ├── relay_integration_test.go
-│   │   └── relay_unit_test.go
+│   │   ├── relay_unit_test.go
+│   │   └── trace.go
 │   └── telemetry/
 │       ├── metrics.go
+│       ├── telemetry_test.go
 │       └── tracing.go
+│   └── testinfra/
+│       └── kafka.go
 │
 ├── pkg/
 │   ├── consumer/
@@ -131,7 +139,9 @@ dualguard/
 │   │   ├── idempotent.go
 │   │   ├── idempotent_integration_test.go
 │   │   ├── idempotent_unit_test.go
-│   │   └── options.go
+│   │   ├── observer.go
+│   │   ├── options.go
+│   │   └── trace.go
 │   ├── event/
 │   │   ├── envelope.go
 │   │   ├── envelope_test.go
@@ -143,11 +153,13 @@ dualguard/
 │       │   ├── 000002_add_relay_columns_and_indexes.down.sql
 │       │   └── 000002_add_relay_columns_and_indexes.up.sql
 │       ├── options.go
+│       ├── trace.go
 │       ├── writer.go
 │       ├── writer_integration_test.go
 │       └── writer_unit_test.go
 │
 └── scripts/
+    ├── load_gen.go
     ├── seed_outbox.go
     └── test-consumer/
         └── main.go
@@ -177,11 +189,14 @@ Exported packages designed for external import.
 | `pkg/event/envelope.go` | Go Source | Defines the canonical `event.Envelope` (UUIDv7, aggregate metadata, headers). |
 | `pkg/event/serializer.go` | Go Source | Payload serialization interfaces and JSON encoder/decoder. |
 | `pkg/outbox/writer.go` | Go Source | Atomic outbox enlistment API (`WithTransaction` and `Enqueue` via `pgx.Tx`). |
+| `pkg/outbox/trace.go` | Go Source | Clones caller headers and injects active W3C `traceparent` context cleanly before JSONB write. |
 | `pkg/outbox/options.go` | Go Source | Configuration types (table name, batch limits, poll timeouts). |
 | `pkg/outbox/writer_unit_test.go` | Go Source | Fast unit tests checking validation, defaults, and guard conditions (no Docker). |
 | `pkg/outbox/writer_integration_test.go` | Go Source (`//go:build integration`) | Containerized PostgreSQL integration tests proving atomic commit and rollback. |
 | `pkg/outbox/migrations/*.sql` | Raw SQL | Versioned DDL migrations defining `outbox_events` and index optimization. |
 | `pkg/consumer/idempotent.go` | Go Source | Kafka consumer loop (`FetchMessage` + transactional `Claim` + `CommitMessages`). |
+| `pkg/consumer/observer.go` | Go Source | Decoupled consumer lifecycle callbacks (`OnProcessed`, `OnDedupHit`, `OnError`) and `WithObserver`. |
+| `pkg/consumer/trace.go` | Go Source | Extracts W3C traceparent from Kafka/Envelope headers into `consumer.process` spans. |
 | `pkg/consumer/dedup_store.go` | Go Source | PostgreSQL deduplication store (`INSERT ... ON CONFLICT DO NOTHING` + `PruneExpired`). |
 | `pkg/consumer/handler.go` | Go Source | User business logic (`HandlerFunc`) and poison-pill (`DeadLetterHandler`) signatures. |
 | `pkg/consumer/options.go` | Go Source | Consumer config, validation, functional options, and SQL identifier sanitization. |
@@ -191,12 +206,14 @@ Exported packages designed for external import.
 
 ---
 
-### `internal/` — Core Engine & Telemetry
-Private runtime logic for background processes.
+### `internal/` & `benchmarks/` — Core Engine, Telemetry & Benchmarks
+Private runtime logic for background processes, observability, and performance suites.
 
 | Path | Type | Purpose |
 |---|---|---|
 | `internal/relay/options.go` | Go Source | Relay config, validation, functional options, and SQL identifier sanitization. |
+| `internal/relay/observer.go` | Go Source | Decoupled relay metrics callbacks (`OnPublishBatch`, `OnEventPublished`, `OnEventFailed`, `OnStaleReclaim`). |
+| `internal/relay/trace.go` | Go Source | Producer `relay.publish_batch` OTel span linking batched outbox event trace contexts. |
 | `internal/relay/poller.go` | Go Source | Non-blocking batch polling (`FOR UPDATE SKIP LOCKED`) and stale `IN_FLIGHT` lease reaper. |
 | `internal/relay/publisher.go` | Go Source | Kafka batch dispatcher (`&kafka.Hash{}`, `RequireAll`, `kafka.WriteErrors` mapping). |
 | `internal/relay/marker.go` | Go Source | Updates outbox rows to `PUBLISHED`, schedules exponential backoff retries, or marks `FAILED`. |
@@ -204,11 +221,18 @@ Private runtime logic for background processes.
 | `internal/relay/relay.go` | Go Source | Master coordinator managing worker pool, reaper, cleaner, and graceful shutdown. |
 | `internal/relay/relay_unit_test.go` | Go Source | Fast unit tests for config, backoff math, partial batch errors, and shutdown (no Docker). |
 | `internal/relay/relay_integration_test.go` | Go Source (`//go:build integration`) | Containerized Postgres + Kafka tests (E2E, 8-worker concurrency, ordering, crash recovery, compaction). |
-| `cmd/relay/main.go` | Go Binary Entry | Standalone outbox relay daemon with CLI flags/env config and signal handling. |
+| `internal/telemetry/tracing.go` | Go Source | Global W3C propagator, OTLP/gRPC Jaeger exporter (`InitTracing`), and `HTTPMiddleware`. |
+| `internal/telemetry/metrics.go` | Go Source | Prometheus collectors, relay/consumer observers, and `StartOutboxLagCollector`. |
+| `internal/telemetry/telemetry_test.go` | Go Source | Unit tests verifying W3C propagation, nil-map safety, and Prometheus `/metrics` output. |
+| `internal/testinfra/kafka.go` | Go Test Infra (`//go:build integration`) | Shared `apache/kafka:3.8.1` KRaft Testcontainer helper with readiness checks. |
+| `cmd/relay/main.go` | Go Binary Entry | Standalone outbox relay daemon with CLI flags/env config, OTel, `/metrics` (`:9091`), and shutdown. |
+| `cmd/relay/main_test.go` | Go Source | Unit tests verifying `/metrics` exposition, `/healthz` ping gating, and CLI helpers. |
 | `scripts/seed_outbox.go` | Go Script | CLI seeder inserting synthetic `PENDING` outbox events via `pkg/outbox`. |
+| `scripts/load_gen.go` | Go Script | Standalone concurrent HTTP load generator (`--url`, `--naive-url`, `--rate`, `--duration`). |
+| `benchmarks/bench_suite_test.go` | Go Bench Harness (`//go:build integration`) | Shared `postgres:16-alpine` + `apache/kafka:3.8.1` benchmark suite with external env override. |
+| `benchmarks/throughput_test.go` | Go Benchmark (`//go:build integration`) | `BenchmarkOutboxThroughput_Batch50/100/500` testing `Relay` batch drain rate. |
+| `benchmarks/latency_test.go` | Go Benchmark (`//go:build integration`) | `BenchmarkEndToEndLatency_P99` measuring sequential `p50`/`p95`/`p99` end-to-end latency. |
 | `scripts/test-consumer/main.go` | Go Script | Test consumer & duplicate-event producer verifying idempotency end-to-end. |
-| `internal/telemetry/tracing.go` | Go Source | OpenTelemetry TracerProvider setup and W3C trace context extraction/injection. |
-| `internal/telemetry/metrics.go` | Go Source | Prometheus metric collectors (`outbox_lag`, `publish_latency`, `dedup_hits`). |
 
 ---
 

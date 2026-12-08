@@ -1,0 +1,74 @@
+{
+  "uid": "dualguard-chaos",
+  "title": "DualGuard Relay Health & Chaos Resilience",
+  "tags": ["dualguard", "chaos", "relay"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "time": { "from": "now-15m", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Stale In-Flight Leases Reclaimed",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 4, "w": 8, "x": 0, "y": 0 },
+      "targets": [
+        { "expr": "sum(dualguard_relay_stale_reclaimed_total) or vector(0)", "legendFormat": "Reclaimed" }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Oldest Pending Outbox Age (s)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 4, "w": 8, "x": 8, "y": 0 },
+      "targets": [
+        { "expr": "max(dualguard_outbox_oldest_pending_age_seconds) or vector(0)", "legendFormat": "Oldest Age (s)" }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Total Dedup Hits Trapped",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 4, "w": 8, "x": 16, "y": 0 },
+      "targets": [
+        { "expr": "sum(dualguard_consumer_dedup_hits_total) or vector(0)", "legendFormat": "Dedup Hits" }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Relay Publish Duration P50 / P99 (seconds)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum by (le) (rate(dualguard_relay_publish_duration_seconds_bucket[1m])))", "legendFormat": "p50" },
+        { "expr": "histogram_quantile(0.99, sum by (le) (rate(dualguard_relay_publish_duration_seconds_bucket[1m])))", "legendFormat": "p99" }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Outbox Publish Failures & Consumer Errors",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+      "targets": [
+        { "expr": "sum(rate(dualguard_outbox_events_failed_total[30s]))", "legendFormat": "Outbox Publish Failures /s" },
+        { "expr": "sum(rate(dualguard_consumer_errors_total[30s]))", "legendFormat": "Consumer Errors /s" }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "HTTP Request Rate by Service & Status",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 24, "x": 0, "y": 12 },
+      "targets": [
+        { "expr": "sum by (service, status) (rate(dualguard_http_requests_total[30s]))", "legendFormat": "{{service}} ({{status}})" }
+      ]
+    }
+  ]
+}

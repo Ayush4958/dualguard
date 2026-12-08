@@ -1,0 +1,109 @@
+{
+  "uid": "dualguard-consistency",
+  "title": "DualGuard vs Naive Consistency & Latency",
+  "tags": ["dualguard", "consistency", "outbox"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "time": { "from": "now-15m", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "DualGuard Orders Enqueued",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+      "targets": [
+        { "expr": "sum(dualguard_outbox_events_enqueued_total) or vector(0)", "legendFormat": "Enqueued" }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "DualGuard Shipments Processed",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+      "targets": [
+        { "expr": "sum(dualguard_consumer_events_processed_total) or vector(0)", "legendFormat": "Processed" }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Naive Orders Committed vs Shipments",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+      "targets": [
+        { "expr": "sum(dualguard_naive_orders_total{outcome=\"committed\"}) or vector(0)", "legendFormat": "Committed" },
+        { "expr": "sum(dualguard_naive_orders_total{outcome=\"shipment_created\"}) or vector(0)", "legendFormat": "Shipments" }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Naive Dropped / Publish-Failed (Drift)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          }
+        }
+      },
+      "targets": [
+        { "expr": "sum(dualguard_naive_orders_total{outcome=~\"dropped|publish_failed\"}) or vector(0)", "legendFormat": "Lost Events" }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Outbox Publish vs Consumer Throughput (events/sec)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+      "targets": [
+        { "expr": "sum(rate(dualguard_outbox_events_enqueued_total[30s]))", "legendFormat": "Enqueued /s" },
+        { "expr": "sum(rate(dualguard_outbox_events_published_total[30s]))", "legendFormat": "Relay Published /s" },
+        { "expr": "sum(rate(dualguard_consumer_events_processed_total[30s]))", "legendFormat": "Consumer Processed /s" }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "End-to-End Latency P50 / P95 / P99 (seconds)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum by (le) (rate(dualguard_e2e_latency_seconds_bucket[1m])))", "legendFormat": "p50" },
+        { "expr": "histogram_quantile(0.95, sum by (le) (rate(dualguard_e2e_latency_seconds_bucket[1m])))", "legendFormat": "p95" },
+        { "expr": "histogram_quantile(0.99, sum by (le) (rate(dualguard_e2e_latency_seconds_bucket[1m])))", "legendFormat": "p99" }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Outbox Queue Lag by Status",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 12 },
+      "targets": [
+        { "expr": "dualguard_outbox_lag_events", "legendFormat": "{{status}}" }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Idempotent Consumer Deduplication Hits",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 12 },
+      "targets": [
+        { "expr": "sum(rate(dualguard_consumer_dedup_hits_total[30s]))", "legendFormat": "Dedup Hits /s" }
+      ]
+    }
+  ]
+}

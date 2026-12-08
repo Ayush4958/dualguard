@@ -14,6 +14,7 @@ import (
 
 	"dualguard/demo/internal/demokit"
 	"dualguard/internal/relay"
+	"dualguard/internal/telemetry"
 	"dualguard/pkg/outbox"
 )
 
@@ -45,6 +46,20 @@ func main() {
 	}
 	defer pool.Close()
 
+	metrics := telemetry.MustNewMetrics()
+	shutdownTracing, err := telemetry.InitTracing(ctx, "order-service")
+	if err != nil {
+		logger.Error("failed to initialize OpenTelemetry tracing", "error", err)
+		os.Exit(1)
+	}
+	defer func() {
+		flushCtx, flushCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer flushCancel()
+		if err := shutdownTracing(flushCtx); err != nil {
+			logger.Warn("tracing shutdown warning", "error", err)
+		}
+	}()
+
 	if err := demokit.EnsureOrdersTable(ctx, pool); err != nil {
 		logger.Error("failed to ensure orders table", "error", err)
 		os.Exit(1)
@@ -56,6 +71,7 @@ func main() {
 
 	writer := outbox.NewWriter(pool)
 	handler := NewOrderHandler(pool, writer, logger)
+	handler.SetMetrics(metrics)
 
 	srv := &http.Server{
 		Addr:              *httpAddr,
@@ -68,6 +84,11 @@ func main() {
 
 	if *enableRelay {
 		brokers := demokit.SplitCSV(*brokersFlag)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = demokit.EnsureKafkaTopic(ctx, brokers, *topic, 3, logger)
+		}()
 		r, err := relay.New(
 			pool,
 			brokers,
@@ -79,11 +100,18 @@ func main() {
 			relay.WithMaxRetries(*maxRetries),
 			relay.WithBackoff(*baseBackoff, *maxBackoff),
 			relay.WithLogger(logger),
+			relay.WithObserver(telemetry.NewRelayObserver(metrics)),
 		)
 		if err != nil {
 			logger.Error("failed to initialize embedded relay", "error", err)
 			os.Exit(1)
 		}
+
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			telemetry.StartOutboxLagCollector(ctx, pool, metrics, relay.DefaultTableName, 2*time.Second, logger)
+		}()
 
 		wg.Add(1)
 		go func() {

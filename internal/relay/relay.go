@@ -89,6 +89,7 @@ func (r *Relay) Start(ctx context.Context) error {
 	if reclaimed, err := r.poller.ReclaimStale(ctx, r.cfg.ClaimTimeout, r.cfg.BatchSize); err != nil && ctx.Err() == nil {
 		r.cfg.Logger.Warn("initial stale lease sweep failed", "error", err)
 	} else if reclaimed > 0 {
+		r.observer().OnStaleReclaim(reclaimed)
 		r.cfg.Logger.Info("reclaimed stale in-flight events on startup", "count", reclaimed)
 	}
 
@@ -158,7 +159,10 @@ func (r *Relay) processOnce(ctx context.Context, workerID int) (fullBatch bool, 
 		return false, false
 	}
 
-	results, pubErr := r.publisher.PublishBatch(ctx, records)
+	pubStart := time.Now()
+	pubCtx, span := startPublishBatchSpan(ctx, records)
+	results, pubErr := r.publisher.PublishBatch(pubCtx, records)
+	pubDuration := time.Since(pubStart)
 
 	publishedIDs := make([]uuid.UUID, 0, len(records))
 	var failures []FailureUpdate
@@ -167,12 +171,14 @@ func (r *Relay) processOnce(ctx context.Context, workerID int) (fullBatch bool, 
 		for i, res := range results {
 			if res.Err == nil {
 				publishedIDs = append(publishedIDs, res.EventID)
+				r.observer().OnEventPublished(records[i].Envelope.EventType)
 			} else {
 				failures = append(failures, FailureUpdate{
 					EventID:    res.EventID,
 					RetryCount: records[i].RetryCount,
 					Err:        res.Err,
 				})
+				r.observer().OnEventFailed(records[i].Envelope.EventType)
 			}
 		}
 	} else {
@@ -182,8 +188,11 @@ func (r *Relay) processOnce(ctx context.Context, workerID int) (fullBatch bool, 
 				RetryCount: rec.RetryCount,
 				Err:        pubErr,
 			})
+			r.observer().OnEventFailed(rec.Envelope.EventType)
 		}
 	}
+	endPublishBatchSpan(span, len(publishedIDs), len(failures), pubErr)
+	r.observer().OnPublishBatch(pubDuration, len(publishedIDs), len(failures))
 
 	// Preserve status marking on graceful shutdown so broker-ACKed messages are
 	// not needlessly left IN_FLIGHT for redelivery.
@@ -237,6 +246,7 @@ func (r *Relay) runReaper(ctx context.Context) {
 				continue
 			}
 			if reclaimed > 0 {
+				r.observer().OnStaleReclaim(reclaimed)
 				r.cfg.Logger.Warn("reclaimed stale in-flight outbox rows", "count", reclaimed)
 			}
 		}

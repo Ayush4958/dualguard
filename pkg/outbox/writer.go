@@ -151,11 +151,9 @@ func (w *pgxWriter) Enqueue(ctx context.Context, tx pgx.Tx, evt event.Envelope) 
 		return fmt.Errorf("outbox: %w", err)
 	}
 
-	// Normalize nil headers to an empty map so JSONB stores '{}' instead of 'null'.
-	headers := evt.Headers
-	if headers == nil {
-		headers = map[string]string{}
-	}
+	// Clone headers into a non-nil map and inject any active W3C trace context
+	// so JSONB stores '{}' instead of 'null' and preserves traceparent across async relay.
+	headers := injectTraceHeaders(ctx, evt.Headers)
 	headersJSON, err := json.Marshal(headers)
 	if err != nil {
 		return fmt.Errorf("outbox: marshal headers: %w", err)

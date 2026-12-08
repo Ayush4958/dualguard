@@ -13,14 +13,16 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"dualguard/demo/internal/demokit"
+	"dualguard/internal/telemetry"
 	"dualguard/pkg/event"
 )
 
 // ShipmentHandler processes OrderPlaced events idempotently inside the
 // consumer's deduplicated transaction and exposes shipment inspection endpoints.
 type ShipmentHandler struct {
-	pool   *pgxpool.Pool
-	logger *slog.Logger
+	pool    *pgxpool.Pool
+	logger  *slog.Logger
+	metrics *telemetry.Metrics
 }
 
 // NewShipmentHandler constructs a ShipmentHandler.
@@ -34,12 +36,20 @@ func NewShipmentHandler(pool *pgxpool.Pool, logger *slog.Logger) *ShipmentHandle
 	}
 }
 
-// Routes registers HTTP health and inspection routes.
+// SetMetrics attaches Prometheus collectors to the handler.
+func (h *ShipmentHandler) SetMetrics(m *telemetry.Metrics) {
+	h.metrics = m
+}
+
+// Routes registers HTTP health, metrics, and inspection routes.
 func (h *ShipmentHandler) Routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /shipments", h.ListShipments)
 	mux.HandleFunc("GET /healthz", demokit.HealthHandler(h.pool))
-	return mux
+	if h.metrics != nil {
+		mux.Handle("GET /metrics", h.metrics.Handler())
+	}
+	return telemetry.HTTPMiddleware("shipping-service", h.metrics, mux)
 }
 
 // HandleOrderPlaced runs inside pkg/consumer's deduplication transaction,

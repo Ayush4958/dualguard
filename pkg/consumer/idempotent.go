@@ -335,6 +335,9 @@ func (c *idempotentConsumer) processMessage(ctx context.Context, msg kafka.Messa
 		return c.handleFailure(ctx, msg, fmt.Errorf("no handler registered for event type %q", env.EventType))
 	}
 
+	ctx, span := startProcessSpan(ctx, msg, env, c.groupID)
+	defer span.End()
+
 	var lastErr error
 	for attempt := 0; attempt < c.cfg.MaxRetries; attempt++ {
 		if attempt > 0 && c.cfg.RetryBackoff > 0 {
@@ -361,6 +364,8 @@ func (c *idempotentConsumer) processMessage(ctx context.Context, msg kafka.Messa
 		)
 	}
 
+	c.observer().OnError(env.EventType)
+	recordSpanError(span, lastErr)
 	return c.handleFailure(ctx, msg, lastErr)
 }
 
@@ -395,6 +400,7 @@ func (c *idempotentConsumer) executeInTransaction(ctx context.Context, msg kafka
 			"event_type", env.EventType,
 			"handler", handlerName,
 		)
+		c.observer().OnDedupHit(env.EventType)
 		return c.commitOffset(ctx, msg)
 	}
 
@@ -409,6 +415,15 @@ func (c *idempotentConsumer) executeInTransaction(ctx context.Context, msg kafka
 		return fmt.Errorf("consumer: commit tx for event %s: %w", env.ID, err)
 	}
 	committed = true
+
+	var latency time.Duration
+	if !env.CreatedAt.IsZero() {
+		latency = time.Since(env.CreatedAt)
+		if latency < 0 {
+			latency = 0
+		}
+	}
+	c.observer().OnProcessed(env.EventType, latency)
 
 	c.cfg.Logger.Info("processed event atomically",
 		"event_id", env.ID.String(),

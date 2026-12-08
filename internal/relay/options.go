@@ -51,6 +51,7 @@ type Config struct {
 	CleanInterval  time.Duration
 	CleanBatchSize int
 	Logger         *slog.Logger
+	Observer       Observer
 }
 
 // DefaultConfig returns production-safe defaults for the relay engine.

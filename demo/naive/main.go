@@ -25,6 +25,7 @@ import (
 	"github.com/segmentio/kafka-go"
 
 	"dualguard/demo/internal/demokit"
+	"dualguard/internal/telemetry"
 	"dualguard/pkg/event"
 )
 
@@ -48,6 +49,7 @@ type NaiveHandler struct {
 	chaos   ChaosConfig
 	seq     atomic.Int64
 	logger  *slog.Logger
+	metrics *telemetry.Metrics
 	exitFn  func(int)
 	sleepFn func(time.Duration)
 }
@@ -68,6 +70,11 @@ func NewNaiveHandler(pool *pgxpool.Pool, writer kafkaMessageWriter, topic string
 	}
 }
 
+// SetMetrics attaches Prometheus collectors to the naive handler.
+func (h *NaiveHandler) SetMetrics(m *telemetry.Metrics) {
+	h.metrics = m
+}
+
 // Routes registers HTTP handlers.
 func (h *NaiveHandler) Routes() http.Handler {
 	mux := http.NewServeMux()
@@ -75,7 +82,10 @@ func (h *NaiveHandler) Routes() http.Handler {
 	mux.HandleFunc("GET /orders/{id}", h.GetOrder)
 	mux.HandleFunc("GET /shipments", h.ListShipments)
 	mux.HandleFunc("GET /healthz", demokit.HealthHandler(h.pool))
-	return mux
+	if h.metrics != nil {
+		mux.Handle("GET /metrics", h.metrics.Handler())
+	}
+	return telemetry.HTTPMiddleware("naive-service", h.metrics, mux)
 }
 
 // CreateOrder intentionally commits to PostgreSQL FIRST and publishes to Kafka
@@ -105,11 +115,13 @@ func (h *NaiveHandler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 		INSERT INTO orders (id, customer_id, amount, items, status, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6)
 	`, order.ID, order.CustomerID, order.Amount, itemsJSON, order.Status, order.CreatedAt); err != nil {
+		h.metrics.IncNaiveOrder("db_error")
 		demokit.WriteError(w, http.StatusInternalServerError, "failed to insert order")
 		return
 	}
 
 	if err := tx.Commit(r.Context()); err != nil {
+		h.metrics.IncNaiveOrder("db_error")
 		demokit.WriteError(w, http.StatusInternalServerError, "failed to commit order")
 		return
 	}
@@ -137,6 +149,7 @@ func (h *NaiveHandler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 			"seq", seq,
 			"drop_rate", h.chaos.DropRate,
 		)
+		h.metrics.IncNaiveOrder("dropped")
 		demokit.WriteError(w, http.StatusInternalServerError, "order committed to DB, but event publish dropped")
 		return
 	}
@@ -155,6 +168,7 @@ func (h *NaiveHandler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 		Key:   []byte(order.ID),
 		Value: rawEnv,
 	}); err != nil {
+		h.metrics.IncNaiveOrder("publish_failed")
 		h.logger.Error("dual-write failure: order committed in DB but Kafka publish failed",
 			"order_id", order.ID,
 			"error", err,
@@ -163,6 +177,7 @@ func (h *NaiveHandler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.metrics.IncNaiveOrder("committed")
 	h.logger.Info("naive order committed and published sequentially",
 		"order_id", order.ID,
 		"event_id", env.ID.String(),
@@ -247,7 +262,7 @@ func shouldDrop(seq int64, rate float64) bool {
 	return frac < rate
 }
 
-func runNaiveConsumer(ctx context.Context, pool *pgxpool.Pool, brokers []string, topic, groupID string, logger *slog.Logger) {
+func runNaiveConsumer(ctx context.Context, pool *pgxpool.Pool, brokers []string, topic, groupID string, metrics *telemetry.Metrics, logger *slog.Logger) {
 	if err := demokit.EnsureKafkaTopic(ctx, brokers, topic, 3, logger); err != nil {
 		return
 	}
@@ -296,6 +311,8 @@ func runNaiveConsumer(ctx context.Context, pool *pgxpool.Pool, brokers []string,
 			VALUES ($1, $2, $3, 'CREATED', $4)
 		`, uuid.Must(uuid.NewV7()).String(), payload.OrderID, payload.CustomerID, time.Now().UTC()); err != nil {
 			logger.Warn("naive consumer insert shipment failed", "order_id", payload.OrderID, "error", err)
+		} else {
+			metrics.IncNaiveOrder("shipment_created")
 		}
 	}
 }
@@ -325,6 +342,20 @@ func main() {
 	}
 	defer pool.Close()
 
+	metrics := telemetry.MustNewMetrics()
+	shutdownTracing, err := telemetry.InitTracing(ctx, "naive-service")
+	if err != nil {
+		logger.Error("failed to initialize OpenTelemetry tracing", "error", err)
+		os.Exit(1)
+	}
+	defer func() {
+		flushCtx, flushCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer flushCancel()
+		if err := shutdownTracing(flushCtx); err != nil {
+			logger.Warn("tracing shutdown warning", "error", err)
+		}
+	}()
+
 	if err := demokit.EnsureOrdersTable(ctx, pool); err != nil {
 		logger.Error("failed to ensure orders table", "error", err)
 		os.Exit(1)
@@ -350,6 +381,7 @@ func main() {
 		DropRate:    *dropRate,
 	}
 	handler := NewNaiveHandler(pool, writer, *topic, chaos, logger)
+	handler.SetMetrics(metrics)
 
 	srv := &http.Server{
 		Addr:              *httpAddr,
@@ -364,7 +396,7 @@ func main() {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			runNaiveConsumer(ctx, pool, brokers, *topic, *groupID, logger)
+			runNaiveConsumer(ctx, pool, brokers, *topic, *groupID, metrics, logger)
 		}()
 	}
 

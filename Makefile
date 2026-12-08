@@ -1,4 +1,4 @@
-.PHONY: up demo-up demo-down demo-logs chaos-up down down-clean migrate-up migrate-down migrate-consumer-up migrate-consumer-down test test-unit test-integration test-all test-event test-outbox test-relay test-consumer test-chaos chaos-naive chaos-outbox seed-outbox run-relay run-consumer build clean
+.PHONY: up demo-build demo-up demo-down demo-logs chaos-up telemetry-up telemetry-down bench down down-clean migrate-up migrate-down migrate-consumer-up migrate-consumer-down test test-unit test-integration test-all test-event test-outbox test-relay test-consumer test-chaos chaos-naive chaos-outbox seed-outbox run-relay run-consumer build clean
 
 # Infrastructure
 COMPOSE_FILE := deployments/docker-compose.yml
@@ -14,9 +14,15 @@ RACE ?= -race
 up:
 	docker compose -f $(COMPOSE_FILE) up -d --wait postgres kafka
 
+## Build all demo service images sequentially (prevents multi-service buildx RAM spikes)
+demo-build:
+	docker compose -f $(COMPOSE_FILE) build order-service
+	docker compose -f $(COMPOSE_FILE) build shipping-service
+	docker compose -f $(COMPOSE_FILE) build naive-service
+
 ## Build and start full 5-container demo stack (infra + order-service + shipping-service + naive-service)
-demo-up:
-	docker compose -f $(COMPOSE_FILE) up -d --build --wait
+demo-up: demo-build
+	docker compose -f $(COMPOSE_FILE) up -d --wait
 
 ## Stop the full 5-container demo stack and remove volumes
 demo-down:
@@ -29,6 +35,14 @@ demo-logs:
 ## Start infrastructure with Toxiproxy chaos proxy enabled
 chaos-up:
 	docker compose -f $(COMPOSE_FILE) --profile chaos up -d --wait postgres kafka toxiproxy
+
+## Start full demo stack with Prometheus, Grafana, and Jaeger observability enabled
+telemetry-up: demo-build
+	OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4317 docker compose -f $(COMPOSE_FILE) --profile telemetry up -d --wait
+
+## Tear down the telemetry stack and clean ephemeral volumes
+telemetry-down:
+	docker compose -f $(COMPOSE_FILE) --profile telemetry down -v
 
 ## Stop infrastructure
 down:
@@ -109,6 +123,10 @@ run-relay:
 ## Start the idempotent test consumer
 run-consumer:
 	go run ./scripts/test-consumer --db="$(DB_URL)" --brokers="$(KAFKA_BROKERS)" --topic="$(KAFKA_TOPIC)"
+
+## Run containerized throughput and latency benchmarks
+bench:
+	go test -tags=integration -run=^$$ -bench=. -benchtime=10s -v ./benchmarks/...
 
 ## Build all packages and binaries
 build:

@@ -1,9 +1,9 @@
 # DualGuard: High-Scale Architecture & Bottleneck Evolution Guide
 
 ## 0. Live Scalability Status & Readiness Tracker
-> **Last Status Update:** Milestone 5 (Phase 5 Complete — Chaos Harness & Consistency Auditor Verified)  
-> **Current Active Tier:** **Tier 1 (Chaos-Verified Resilient Stack: Zero Loss & Zero Duplicates Across All 5 Failure Modes)**  
-> **Empirically Verified Throughput:** `0 events/sec` (Awaiting Phase 6 benchmark execution)
+> **Last Status Update:** Milestone 6 (Phase 6 Complete — OpenTelemetry, Prometheus/Grafana & Containerized Benchmarks Verified)  
+> **Current Active Tier:** **Tier 1 (Chaos- & Telemetry-Verified Resilient Stack: Zero Loss & Zero Duplicates Across All 5 Failure Modes)**  
+> **Empirically Verified Throughput:** **`8,877 events/sec`** (`BatchSize=500`, `4` relay workers; `p50=20.31 ms`, `p95=23.83 ms`, `p99=72.85 ms` sequential end-to-end latency on AMD Ryzen 3 7320U / WSL2 Docker)
 
 ### Component Scalability Status Matrix
 | Layer | Current Architecture Status | Active Scale Tier | Bottleneck at Current Tier | Next Required Upgrade |
@@ -118,7 +118,20 @@ flowchart TD
 
 ---
 
-## 4. Key Questions & Defenses for System Design Interviews
+## 4. Measured Phase 6 Benchmarks (`make bench`)
+
+Executed inside WSL2 Docker against isolated `postgres:16-alpine` and `apache/kafka:3.8.1` containers (`go test -tags=integration -run=^$ -bench=. -benchtime=10s -v ./benchmarks/...` on AMD Ryzen 3 7320U, Linux amd64):
+
+| Benchmark | Sample Count (`b.N`) | Measured Performance | Notes |
+|---|---|---|---|
+| `BenchmarkEndToEndLatency_P99` | `483` | `45.61 events/sec` (`p50=20.31 ms`, `p95=23.83 ms`, `p99=72.85 ms`) | Synchronous 1-by-1 `POST -> Outbox -> Relay -> Kafka -> Consumer` round-trip |
+| `BenchmarkOutboxThroughput_Batch50` | `90,438` | `2,600 events/sec` (`384,542 ns/op`) | 4 relay workers, `BatchSize=50`, `PollInterval=2ms` |
+| `BenchmarkOutboxThroughput_Batch100` | `169,112` | `3,682 events/sec` (`271,568 ns/op`) | 4 relay workers, `BatchSize=100`, `PollInterval=2ms` (+41.6% vs Batch50) |
+| `BenchmarkOutboxThroughput_Batch500` | `312,880` | `8,877 events/sec` (`112,648 ns/op`) | 4 relay workers, `BatchSize=500`, `PollInterval=2ms` (3.4x Batch50; Tier 1 envelope validated) |
+
+---
+
+## 5. Key Questions & Defenses for System Design Interviews
 
 ### Q1: "Why not use Kafka Transactions instead of an Outbox Table?"
 > **Defense:** *"Kafka transactions (Chandy-Lamport snapshotting) coordinate atomicity across Kafka topics and Kafka consumer offsets, but they cannot span heterogeneous storage engines like PostgreSQL. To coordinate an atomic commit between Postgres and Kafka without an Outbox, you must use Two-Phase Commit (XA/2PC), which introduces blocking locks and couples our database write availability to Kafka uptime. The outbox pattern preserves local database autonomy."*
