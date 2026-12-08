@@ -1,0 +1,176 @@
+# DualGuard Quickstart & Usage Guide
+
+## Prerequisites
+
+- **Go** `1.26+` (or Go `1.22+` with `GOTOOLCHAIN=go1.26.0`)
+- **Docker** & **Docker Compose** (for the demo/observability stack, chaos harness, and Testcontainers suites)
+- [`golang-migrate`](https://github.com/golang-migrate/migrate) CLI (only needed if running migrations manually outside the auto-migrating demo apps)
+
+---
+
+## 1. Run Unit Tests (No Docker Required)
+
+```bash
+make test
+```
+
+Runs `go test -v -race -count=1 ./...` across all packages including `pkg/event`, `pkg/outbox`, `pkg/consumer`, `internal/relay`, `internal/telemetry`, `cmd/relay`, `demo/`, and `chaos/auditor`.
+
+---
+
+## 2. Run the Full Observability Stack (`telemetry-up`)
+
+Starts PostgreSQL, Apache Kafka KRaft, `order-service` (`:8081`), `naive-service` (`:8082`), `shipping-service` (`:8083`), **Jaeger** (`:16686`), **Prometheus** (`:9090`), and **Grafana** (`:3000`).
+
+```bash
+# Build images sequentially and start the full observability stack
+make telemetry-up
+
+# Send mirrored traffic to DualGuard (:8081) and Naive (:8082)
+go run ./scripts/load_gen.go --url=http://localhost:8081 --naive-url=http://localhost:8082 --rate=50 --duration=15s
+```
+
+Or send individual test orders with `curl`:
+
+```bash
+# Resilient order (Transactional Outbox + Relay + Idempotent Consumer)
+curl -X POST http://localhost:8081/orders \
+  -H "Content-Type: application/json" \
+  -d '{"customer_id":"cust-01","total_amount":149.50,"items":["item-A","item-B"]}'
+
+curl http://localhost:8083/shipments
+
+# Naive dual-write baseline (configurable with CHAOS_DROP_RATE=0.2 or CHAOS_CRASH_EVERY_N=3)
+curl -X POST http://localhost:8082/orders \
+  -H "Content-Type: application/json" \
+  -d '{"customer_id":"cust-02","total_amount":75.00,"items":["item-C"]}'
+```
+
+### Observability Endpoints
+
+| Service / UI | URL | Notes |
+|---|---|---|
+| `order-service` | `http://localhost:8081` | `/orders`, `/orders/{id}`, `/metrics`, `/healthz` |
+| `naive-service` | `http://localhost:8082` | `/orders`, `/orders/{id}`, `/shipments`, `/metrics`, `/healthz` |
+| `shipping-service` | `http://localhost:8083` | `/shipments`, `/metrics`, `/healthz` |
+| **Prometheus** | `http://localhost:9090` | Scrapes `/metrics` every `5s` |
+| **Grafana** | `http://localhost:3000` | Login `admin` / `admin`; dashboards `DualGuard vs Naive Consistency & Latency` and `DualGuard Relay Health & Chaos Resilience` |
+| **Jaeger** | `http://localhost:16686` | Distributed W3C traces (`order-service` → `shipping-service`) |
+
+Tear down containers and ephemeral volumes when done:
+
+```bash
+make telemetry-down
+```
+
+*(To start only the 5 core app/infra containers without Prometheus/Grafana/Jaeger, use `make demo-up` and `make demo-down`.)*
+
+---
+
+## 3. Run Standalone Infrastructure, Relay & Consumer CLI
+
+```bash
+# 1. Start PostgreSQL + Kafka KRaft only
+make up
+
+# 2. Apply SQL schemas
+make migrate-up
+make migrate-consumer-up
+
+# 3. Seed 50 synthetic OrderPlaced events, drain via relay (:9091 /metrics), and consume
+make seed-outbox
+make run-relay
+make run-consumer
+
+# 4. Tear down infrastructure and volumes
+make down-clean
+```
+
+---
+
+## 4. Run Chaos Tests, Integration Suites & Benchmarks
+
+Requires Docker running locally (Testcontainers spins up isolated `postgres:16-alpine`, `apache/kafka:3.8.1`, and `toxiproxy:2.12.0` containers):
+
+```bash
+# Side-by-side chaos audits (Naive diverges; DualGuard passes with 0 discrepancy)
+make chaos-naive
+make chaos-outbox
+make test-chaos
+
+# Full integration suite across pkg/outbox, internal/relay, pkg/consumer, and chaos/
+make test-integration
+
+# Containerized throughput (Batch50/100/500) and P50/P95/P99 latency benchmarks
+make bench
+```
+
+---
+
+## 5. Library Usage (`pkg/outbox` + `pkg/consumer`)
+
+### Producer: Atomic Business Write + Outbox Enlistment
+
+```go
+package main
+
+import (
+	"context"
+	"encoding/json"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"dualguard/pkg/event"
+	"dualguard/pkg/outbox"
+)
+
+func placeOrder(ctx context.Context, pool *pgxpool.Pool, orderID string, amount float64) error {
+	writer := outbox.NewWriter(pool)
+
+	payload, err := json.Marshal(map[string]any{
+		"order_id": orderID,
+		"amount":   amount,
+	})
+	if err != nil {
+		return err
+	}
+
+	evt := event.New("Order", orderID, "OrderPlaced", payload).
+		WithHeader("source", "order-service")
+
+	// Domain INSERT and outbox INSERT share one atomic PostgreSQL ACID transaction.
+	return writer.WithTransaction(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx,
+			"INSERT INTO orders (id, amount) VALUES ($1, $2)",
+			orderID, amount,
+		); err != nil {
+			return err
+		}
+
+		return writer.Enqueue(ctx, tx, evt)
+	})
+}
+```
+
+### Consumer: Deduplicated Event Handling
+
+```go
+c, err := consumer.New(pool, brokers, "shipping-service", "orders.placed",
+	consumer.WithIgnoreUnknownEvents(true),
+)
+if err != nil {
+	return err
+}
+
+c.Register("OrderPlaced", func(ctx context.Context, tx pgx.Tx, evt event.Envelope) error {
+	// Executed inside the same transaction that claims evt.ID in idempotency_keys.
+	_, err := tx.Exec(ctx,
+		"INSERT INTO shipments (order_id) VALUES ($1)",
+		evt.AggregateID,
+	)
+	return err
+})
+
+return c.Start(ctx)
+```

@@ -27,6 +27,7 @@ DualGuard eliminates dual-writes by staging events inside the **exact same Postg
 
 ## Architecture & Documentation
 
+- [Quickstart & API Usage](docs/quickstart.md)
 - [Project Overview & Differentiators](docs/intro.md)
 - [Tech Stack & Trade-Off Analysis](docs/tech-stack.md)
 - [High-Scale Evolution & Bottlenecks](docs/scalability.md)

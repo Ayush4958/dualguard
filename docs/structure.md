@@ -84,6 +84,7 @@ dualguard/
 ├── docs/
 │   ├── intro.md
 │   ├── prd.md
+│   ├── quickstart.md
 │   ├── roadmap.md
 │   ├── scalability.md
 │   ├── structure.md
@@ -289,6 +290,7 @@ Automated verification suite.
 | Path | Type | Purpose |
 |---|---|---|
 | `docs/intro.md` | Markdown | Problem statement, DualGuard solution, and competitive differentiators. |
+| `docs/quickstart.md` | Markdown | Prerequisites, Docker/observability quickstart, chaos/benchmark commands, and Go API examples. |
 | `docs/tech-stack.md` | Markdown | Technology matrix, rejected alternatives, and architectural justification. |
 | `docs/prd.md` | Markdown | Product requirements, functional/non-functional criteria, acceptance metrics. |
 | `docs/roadmap.md` | Markdown | Sequential 6-phase development milestones and deliverables. |
