@@ -10,10 +10,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"dualguard/demo/internal/demokit"
-	"dualguard/internal/telemetry"
-	"dualguard/pkg/event"
-	"dualguard/pkg/outbox"
+	"github.com/Ayush4958/dualguard/demo/internal/demokit"
+	"github.com/Ayush4958/dualguard/internal/telemetry"
+	"github.com/Ayush4958/dualguard/pkg/event"
+	"github.com/Ayush4958/dualguard/pkg/outbox"
 )
 
 // OrderHandler serves the resilient order placement HTTP endpoints using

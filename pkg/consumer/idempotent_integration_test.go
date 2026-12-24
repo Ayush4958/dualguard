@@ -28,11 +28,11 @@ import (
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
 
-	"dualguard/internal/relay"
-	"dualguard/internal/testinfra"
-	"dualguard/pkg/consumer"
-	"dualguard/pkg/event"
-	"dualguard/pkg/outbox"
+	"github.com/Ayush4958/dualguard/pkg/relay"
+	"github.com/Ayush4958/dualguard/internal/testinfra"
+	"github.com/Ayush4958/dualguard/pkg/consumer"
+	"github.com/Ayush4958/dualguard/pkg/event"
+	"github.com/Ayush4958/dualguard/pkg/outbox"
 )
 
 var (

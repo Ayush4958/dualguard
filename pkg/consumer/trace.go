@@ -10,7 +10,7 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 
-	"dualguard/pkg/event"
+	"github.com/Ayush4958/dualguard/pkg/event"
 )
 
 var tracer = otel.Tracer("dualguard/consumer")

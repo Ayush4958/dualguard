@@ -18,10 +18,10 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
 
-	"dualguard/internal/telemetry"
-	"dualguard/pkg/consumer"
-	"dualguard/pkg/event"
-	"dualguard/pkg/outbox"
+	"github.com/Ayush4958/dualguard/internal/telemetry"
+	"github.com/Ayush4958/dualguard/pkg/consumer"
+	"github.com/Ayush4958/dualguard/pkg/event"
+	"github.com/Ayush4958/dualguard/pkg/outbox"
 )
 
 func TestW3CTracePropagationAndNilMapSafety(t *testing.T) {

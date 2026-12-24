@@ -12,7 +12,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
-	"dualguard/internal/telemetry"
+	"github.com/Ayush4958/dualguard/internal/telemetry"
 )
 
 func TestNewMetricsHandler_MetricsAndHealthz(t *testing.T) {

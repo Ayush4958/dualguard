@@ -13,8 +13,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
-	"dualguard/internal/relay"
-	"dualguard/pkg/consumer"
+	"github.com/Ayush4958/dualguard/pkg/relay"
+	"github.com/Ayush4958/dualguard/pkg/consumer"
 )
 
 var validTableNameRe = regexp.MustCompile(`^[a-zA-Z0-9_.]+$`)

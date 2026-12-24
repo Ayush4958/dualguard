@@ -11,7 +11,7 @@ import (
 
 	"github.com/segmentio/kafka-go"
 
-	"dualguard/pkg/event"
+	"github.com/Ayush4958/dualguard/pkg/event"
 )
 
 // PartitionOffset summarizes stored offset bounds on a single topic partition.

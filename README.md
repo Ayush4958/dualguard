@@ -19,7 +19,7 @@ DualGuard eliminates dual-writes by staging events inside the **exact same Postg
 ## How DualGuard Solves It
 
 1. **Atomic Save (`pkg/outbox`):** Your service writes the business row and the event into an `outbox_events` table in the same PostgreSQL transaction. Both succeed or fail together.
-2. **Reliable Relay (`internal/relay`):** Background workers pick up pending rows without blocking each other (`FOR UPDATE SKIP LOCKED`), push them to Kafka, retry on failures, recover crashed leases, and clean up published rows.
+2. **Reliable Relay (`pkg/relay`):** Background workers pick up pending rows without blocking each other (`FOR UPDATE SKIP LOCKED`), push them to Kafka, retry on failures, recover crashed leases, and clean up published rows.
 3. **Deduplicated Consumer (`pkg/consumer`):** Before running your consumer handler, DualGuard claims the event ID in an `idempotency_keys` table inside the same database transaction—so duplicate Kafka deliveries are safely skipped.
 4. **Proven Under Failure (`chaos/`, `internal/telemetry/`, `benchmarks/`):** Verified with zero lost or duplicated orders across `SIGKILL` crashes, broker blackouts, and network partitions, alongside OpenTelemetry tracing, Prometheus/Grafana dashboards, and containerized benchmarks.
 

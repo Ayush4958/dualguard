@@ -15,7 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/segmentio/kafka-go"
 
-	"dualguard/pkg/event"
+	"github.com/Ayush4958/dualguard/pkg/event"
 )
 
 func quietLogger() *slog.Logger {

@@ -13,7 +13,7 @@ import (
 
 	"github.com/segmentio/kafka-go"
 
-	"dualguard/chaos/harness"
+	"github.com/Ayush4958/dualguard/chaos/harness"
 )
 
 func TestChaos_DuplicateDelivery_Outbox(t *testing.T) {

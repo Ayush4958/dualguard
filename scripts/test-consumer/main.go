@@ -17,8 +17,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/segmentio/kafka-go"
 
-	"dualguard/pkg/consumer"
-	"dualguard/pkg/event"
+	"github.com/Ayush4958/dualguard/pkg/consumer"
+	"github.com/Ayush4958/dualguard/pkg/event"
 )
 
 func main() {

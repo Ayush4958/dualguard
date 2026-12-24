@@ -10,7 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"dualguard/chaos/harness"
+	"github.com/Ayush4958/dualguard/chaos/harness"
 )
 
 // TargetMode identifies which consistency guarantees apply to an audit run.

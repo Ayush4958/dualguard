@@ -16,8 +16,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"dualguard/internal/relay"
-	"dualguard/internal/telemetry"
+	"github.com/Ayush4958/dualguard/pkg/relay"
+	"github.com/Ayush4958/dualguard/internal/telemetry"
 )
 
 func main() {

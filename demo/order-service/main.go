@@ -12,10 +12,10 @@ import (
 	"syscall"
 	"time"
 
-	"dualguard/demo/internal/demokit"
-	"dualguard/internal/relay"
-	"dualguard/internal/telemetry"
-	"dualguard/pkg/outbox"
+	"github.com/Ayush4958/dualguard/demo/internal/demokit"
+	"github.com/Ayush4958/dualguard/pkg/relay"
+	"github.com/Ayush4958/dualguard/internal/telemetry"
+	"github.com/Ayush4958/dualguard/pkg/outbox"
 )
 
 func main() {

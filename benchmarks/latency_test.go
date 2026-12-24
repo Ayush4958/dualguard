@@ -15,10 +15,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"dualguard/internal/relay"
-	"dualguard/pkg/consumer"
-	"dualguard/pkg/event"
-	"dualguard/pkg/outbox"
+	"github.com/Ayush4958/dualguard/pkg/relay"
+	"github.com/Ayush4958/dualguard/pkg/consumer"
+	"github.com/Ayush4958/dualguard/pkg/event"
+	"github.com/Ayush4958/dualguard/pkg/outbox"
 )
 
 func BenchmarkEndToEndLatency_P99(b *testing.B) {

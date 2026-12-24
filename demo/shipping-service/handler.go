@@ -12,9 +12,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"dualguard/demo/internal/demokit"
-	"dualguard/internal/telemetry"
-	"dualguard/pkg/event"
+	"github.com/Ayush4958/dualguard/demo/internal/demokit"
+	"github.com/Ayush4958/dualguard/internal/telemetry"
+	"github.com/Ayush4958/dualguard/pkg/event"
 )
 
 // ShipmentHandler processes OrderPlaced events idempotently inside the

@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"dualguard/pkg/event"
+	"github.com/Ayush4958/dualguard/pkg/event"
 )
 
 func TestShipmentHandler_HandleOrderPlacedRejectsMalformedJSON(t *testing.T) {

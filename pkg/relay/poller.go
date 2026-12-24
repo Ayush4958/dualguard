@@ -9,7 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"dualguard/pkg/event"
+	"github.com/Ayush4958/dualguard/pkg/event"
 )
 
 // OutboxRecord pairs an event envelope with its current retry attempt count.

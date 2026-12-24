@@ -7,7 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"dualguard/pkg/event"
+	"github.com/Ayush4958/dualguard/pkg/event"
 )
 
 func TestNew_GeneratesValidUUIDv7(t *testing.T) {

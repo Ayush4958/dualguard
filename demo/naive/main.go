@@ -24,9 +24,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/segmentio/kafka-go"
 
-	"dualguard/demo/internal/demokit"
-	"dualguard/internal/telemetry"
-	"dualguard/pkg/event"
+	"github.com/Ayush4958/dualguard/demo/internal/demokit"
+	"github.com/Ayush4958/dualguard/internal/telemetry"
+	"github.com/Ayush4958/dualguard/pkg/event"
 )
 
 // ChaosConfig controls deterministic fault injection between DB commit and Kafka publish.

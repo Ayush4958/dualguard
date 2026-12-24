@@ -1,4 +1,4 @@
-module dualguard
+module github.com/Ayush4958/dualguard
 
 go 1.26.0
 

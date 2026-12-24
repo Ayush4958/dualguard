@@ -112,21 +112,10 @@ dualguard/
 │           └── phase-6-plan.md
 │
 ├── internal/
-│   ├── relay/
-│   │   ├── cleaner.go
-│   │   ├── marker.go
-│   │   ├── observer.go
-│   │   ├── options.go
-│   │   ├── poller.go
-│   │   ├── publisher.go
-│   │   ├── relay.go
-│   │   ├── relay_integration_test.go
-│   │   ├── relay_unit_test.go
-│   │   └── trace.go
-│   └── telemetry/
-│       ├── metrics.go
-│       ├── telemetry_test.go
-│       └── tracing.go
+│   ├── telemetry/
+│   │   ├── metrics.go
+│   │   ├── telemetry_test.go
+│   │   └── tracing.go
 │   └── testinfra/
 │       └── kafka.go
 │
@@ -147,17 +136,28 @@ dualguard/
 │   │   ├── envelope.go
 │   │   ├── envelope_test.go
 │   │   └── serializer.go
-│   └── outbox/
-│       ├── migrations/
-│       │   ├── 000001_create_outbox_table.down.sql
-│       │   ├── 000001_create_outbox_table.up.sql
-│       │   ├── 000002_add_relay_columns_and_indexes.down.sql
-│       │   └── 000002_add_relay_columns_and_indexes.up.sql
+│   ├── outbox/
+│   │   ├── migrations/
+│   │   │   ├── 000001_create_outbox_table.down.sql
+│   │   │   ├── 000001_create_outbox_table.up.sql
+│   │   │   ├── 000002_add_relay_columns_and_indexes.down.sql
+│   │   │   └── 000002_add_relay_columns_and_indexes.up.sql
+│   │   ├── options.go
+│   │   ├── trace.go
+│   │   ├── writer.go
+│   │   ├── writer_integration_test.go
+│   │   └── writer_unit_test.go
+│   └── relay/
+│       ├── cleaner.go
+│       ├── marker.go
+│       ├── observer.go
 │       ├── options.go
-│       ├── trace.go
-│       ├── writer.go
-│       ├── writer_integration_test.go
-│       └── writer_unit_test.go
+│       ├── poller.go
+│       ├── publisher.go
+│       ├── relay.go
+│       ├── relay_integration_test.go
+│       ├── relay_unit_test.go
+│       └── trace.go
 │
 └── scripts/
     ├── load_gen.go
@@ -204,24 +204,24 @@ Exported packages designed for external import.
 | `pkg/consumer/idempotent_unit_test.go` | Go Source | Fast unit tests covering deduplication, rollback, retry, unknown events, and DLQ (no Docker). |
 | `pkg/consumer/idempotent_integration_test.go` | Go Source (`//go:build integration`) | Containerized Postgres + Kafka tests (E2E Phase 1→2→3, duplicate race, rollback recovery). |
 | `pkg/consumer/migrations/*.sql` | Raw SQL | Versioned DDL creating `idempotency_keys` (`(key, handler_name)` PK) and expiration index. |
+| `pkg/relay/options.go` | Go Source | Relay config, validation, functional options, and SQL identifier sanitization. |
+| `pkg/relay/observer.go` | Go Source | Decoupled relay metrics callbacks (`OnPublishBatch`, `OnEventPublished`, `OnEventFailed`, `OnStaleReclaim`). |
+| `pkg/relay/trace.go` | Go Source | Producer `relay.publish_batch` OTel span linking batched outbox event trace contexts. |
+| `pkg/relay/poller.go` | Go Source | Non-blocking batch polling (`FOR UPDATE SKIP LOCKED`) and stale `IN_FLIGHT` lease reaper. |
+| `pkg/relay/publisher.go` | Go Source | Kafka batch dispatcher (`&kafka.Hash{}`, `RequireAll`, `kafka.WriteErrors` mapping). |
+| `pkg/relay/marker.go` | Go Source | Updates outbox rows to `PUBLISHED`, schedules exponential backoff retries, or marks `FAILED`. |
+| `pkg/relay/cleaner.go` | Go Source | Bounded-batch background sweeper purging expired `PUBLISHED` rows. |
+| `pkg/relay/relay.go` | Go Source | Master coordinator managing worker pool, reaper, cleaner, and graceful shutdown. |
+| `pkg/relay/relay_unit_test.go` | Go Source | Fast unit tests for config, backoff math, partial batch errors, and shutdown (no Docker). |
+| `pkg/relay/relay_integration_test.go` | Go Source (`//go:build integration`) | Containerized Postgres + Kafka tests (E2E, 8-worker concurrency, ordering, crash recovery, compaction). |
 
 ---
 
-### `internal/` & `benchmarks/` — Core Engine, Telemetry & Benchmarks
-Private runtime logic for background processes, observability, and performance suites.
+### `internal/` & `benchmarks/` — Telemetry, Test Infra, Binaries & Benchmarks
+Private runtime logic for observability, test infrastructure, standalone binaries, and performance suites.
 
 | Path | Type | Purpose |
 |---|---|---|
-| `internal/relay/options.go` | Go Source | Relay config, validation, functional options, and SQL identifier sanitization. |
-| `internal/relay/observer.go` | Go Source | Decoupled relay metrics callbacks (`OnPublishBatch`, `OnEventPublished`, `OnEventFailed`, `OnStaleReclaim`). |
-| `internal/relay/trace.go` | Go Source | Producer `relay.publish_batch` OTel span linking batched outbox event trace contexts. |
-| `internal/relay/poller.go` | Go Source | Non-blocking batch polling (`FOR UPDATE SKIP LOCKED`) and stale `IN_FLIGHT` lease reaper. |
-| `internal/relay/publisher.go` | Go Source | Kafka batch dispatcher (`&kafka.Hash{}`, `RequireAll`, `kafka.WriteErrors` mapping). |
-| `internal/relay/marker.go` | Go Source | Updates outbox rows to `PUBLISHED`, schedules exponential backoff retries, or marks `FAILED`. |
-| `internal/relay/cleaner.go` | Go Source | Bounded-batch background sweeper purging expired `PUBLISHED` rows. |
-| `internal/relay/relay.go` | Go Source | Master coordinator managing worker pool, reaper, cleaner, and graceful shutdown. |
-| `internal/relay/relay_unit_test.go` | Go Source | Fast unit tests for config, backoff math, partial batch errors, and shutdown (no Docker). |
-| `internal/relay/relay_integration_test.go` | Go Source (`//go:build integration`) | Containerized Postgres + Kafka tests (E2E, 8-worker concurrency, ordering, crash recovery, compaction). |
 | `internal/telemetry/tracing.go` | Go Source | Global W3C propagator, OTLP/gRPC Jaeger exporter (`InitTracing`), and `HTTPMiddleware`. |
 | `internal/telemetry/metrics.go` | Go Source | Prometheus collectors, relay/consumer observers, and `StartOutboxLagCollector`. |
 | `internal/telemetry/telemetry_test.go` | Go Source | Unit tests verifying W3C propagation, nil-map safety, and Prometheus `/metrics` output. |
@@ -244,7 +244,7 @@ Minimal test fixtures for benchmarking and chaos verification.
 |---|---|---|
 | `demo/internal/demokit/*` | Go Internal Package | Shared domain models, `amount`/`total_amount` request parser, idempotent DDL helpers, and Kafka topic readiness checks. |
 | `demo/naive/*` | Go Binary Entry / Tests | Broken sequential dual-write baseline (`:8082`) with `CHAOS_DELAY_MS`, `CHAOS_CRASH_EVERY_N`, and `CHAOS_DROP_RATE` fault hooks. |
-| `demo/order-service/*` | Go Binary Entry / Handlers | Resilient producer HTTP API (`:8081`) inserting orders and outbox records atomically with embedded `internal/relay`. |
+| `demo/order-service/*` | Go Binary Entry / Handlers | Resilient producer HTTP API (`:8081`) inserting orders and outbox records atomically with embedded `pkg/relay`. |
 | `demo/shipping-service/*` | Go Binary Entry / Handlers | Resilient consumer service (`:8083`) processing shipments via `pkg/consumer` deduplication. |
 
 ---

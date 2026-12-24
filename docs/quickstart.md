@@ -14,7 +14,7 @@
 make test
 ```
 
-Runs `go test -v -race -count=1 ./...` across all packages including `pkg/event`, `pkg/outbox`, `pkg/consumer`, `internal/relay`, `internal/telemetry`, `cmd/relay`, `demo/`, and `chaos/auditor`.
+Runs `go test -v -race -count=1 ./...` across all packages including `pkg/event`, `pkg/outbox`, `pkg/relay`, `pkg/consumer`, `internal/telemetry`, `cmd/relay`, `demo/`, and `chaos/auditor`.
 
 ---
 
@@ -98,7 +98,7 @@ make chaos-naive
 make chaos-outbox
 make test-chaos
 
-# Full integration suite across pkg/outbox, internal/relay, pkg/consumer, and chaos/
+# Full integration suite across pkg/outbox, pkg/relay, pkg/consumer, and chaos/
 make test-integration
 
 # Containerized throughput (Batch50/100/500) and P50/P95/P99 latency benchmarks
@@ -107,7 +107,24 @@ make bench
 
 ---
 
-## 5. Library Usage (`pkg/outbox` + `pkg/consumer`)
+## 5. Library Usage (`pkg/event`, `pkg/outbox`, `pkg/relay`, `pkg/consumer`)
+
+Install the module in an external Go project (requires **Go `1.26.0`**, **PostgreSQL + `pgx/v5`**, and **Apache Kafka + `segmentio/kafka-go`**):
+
+```bash
+go get github.com/Ayush4958/dualguard@v0.1.0
+```
+
+> **Required setup notes for external callers:**
+> - **Database schemas:** Apply the SQL migrations from `pkg/outbox/migrations/*.sql` (producer DB) and `pkg/consumer/migrations/*.sql` (consumer DB) before starting your service. (Embedded Go migration helpers are not included yet.)
+> - **W3C trace propagation:** `pkg/outbox`, `pkg/relay`, and `pkg/consumer` use the global OpenTelemetry propagator (`internal/telemetry` is private). To enable trace propagation across Postgres and Kafka, configure it once at startup:
+>   ```go
+>   otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
+>       propagation.TraceContext{},
+>       propagation.Baggage{},
+>   ))
+>   ```
+> - **Dependency note:** With Go's lazy module loading, an external module importing only `pkg/{event,outbox,relay,consumer}` pulls only runtime deps (`uuid`, `pgx/v5`, `kafka-go`, and the `otel` API)—not `testcontainers-go`, `toxiproxy/v2`, `prometheus/client_golang`, `otlptracegrpc`, or `grpc`.
 
 ### Producer: Atomic Business Write + Outbox Enlistment
 
@@ -121,8 +138,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"dualguard/pkg/event"
-	"dualguard/pkg/outbox"
+	"github.com/Ayush4958/dualguard/pkg/event"
+	"github.com/Ayush4958/dualguard/pkg/outbox"
 )
 
 func placeOrder(ctx context.Context, pool *pgxpool.Pool, orderID string, amount float64) error {
@@ -151,6 +168,20 @@ func placeOrder(ctx context.Context, pool *pgxpool.Pool, orderID string, amount 
 		return writer.Enqueue(ctx, tx, evt)
 	})
 }
+```
+
+### Relay: Embedded Outbox Dispatcher (`pkg/relay`)
+
+```go
+r, err := relay.New(pool, brokers,
+	relay.WithDefaultTopic("orders.placed"),
+)
+if err != nil {
+	return err
+}
+
+// Blocks until ctx is canceled, flushes in-flight status marks, and closes the Kafka writer.
+return r.Start(ctx)
 ```
 
 ### Consumer: Deduplicated Event Handling

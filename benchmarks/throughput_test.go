@@ -13,7 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"dualguard/internal/relay"
+	"github.com/Ayush4958/dualguard/pkg/relay"
 )
 
 func BenchmarkOutboxThroughput_Batch50(b *testing.B) {

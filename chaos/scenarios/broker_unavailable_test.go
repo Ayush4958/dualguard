@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"dualguard/chaos/harness"
+	"github.com/Ayush4958/dualguard/chaos/harness"
 )
 
 func TestChaos_BrokerUnavailable_Naive(t *testing.T) {

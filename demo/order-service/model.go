@@ -1,7 +1,7 @@
 package main
 
 import (
-	"dualguard/demo/internal/demokit"
+	"github.com/Ayush4958/dualguard/demo/internal/demokit"
 )
 
 // Domain aliases pointing to the shared demo order domain models.

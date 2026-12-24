@@ -20,7 +20,7 @@ import (
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
 
-	"dualguard/internal/testinfra"
+	"github.com/Ayush4958/dualguard/internal/testinfra"
 )
 
 var (

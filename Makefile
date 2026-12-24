@@ -94,7 +94,7 @@ test-outbox:
 
 ## Run relay package integration tests only
 test-relay:
-	go test -v $(RACE) -tags=integration -count=1 ./internal/relay/...
+	go test -v $(RACE) -tags=integration -count=1 ./pkg/relay/...
 
 ## Run consumer package integration tests only
 test-consumer:

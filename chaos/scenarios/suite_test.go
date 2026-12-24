@@ -24,8 +24,8 @@ import (
 	"github.com/testcontainers/testcontainers-go/network"
 	"github.com/testcontainers/testcontainers-go/wait"
 
-	"dualguard/chaos/auditor"
-	"dualguard/chaos/harness"
+	"github.com/Ayush4958/dualguard/chaos/auditor"
+	"github.com/Ayush4958/dualguard/chaos/harness"
 )
 
 type chaosInfra struct {

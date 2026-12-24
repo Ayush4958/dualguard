@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"dualguard/demo/internal/demokit"
+	"github.com/Ayush4958/dualguard/demo/internal/demokit"
 )
 
 func TestParseCreateOrderRequest(t *testing.T) {
