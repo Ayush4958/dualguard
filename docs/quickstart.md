@@ -112,6 +112,7 @@ make bench
 Install the module in an external Go project (requires **Go `1.26.0`**, **PostgreSQL + `pgx/v5`**, and **Apache Kafka + `segmentio/kafka-go`**):
 
 ```bash
+# Once v0.1.0 is tagged (pre-release: use a commit SHA instead of v0.1.0)
 go get github.com/Ayush4958/dualguard@v0.1.0
 ```
 
@@ -119,12 +120,17 @@ go get github.com/Ayush4958/dualguard@v0.1.0
 > - **Database schemas:** Apply the SQL migrations from `pkg/outbox/migrations/*.sql` (producer DB) and `pkg/consumer/migrations/*.sql` (consumer DB) before starting your service. (Embedded Go migration helpers are not included yet.)
 > - **W3C trace propagation:** `pkg/outbox`, `pkg/relay`, and `pkg/consumer` use the global OpenTelemetry propagator (`internal/telemetry` is private). To enable trace propagation across Postgres and Kafka, configure it once at startup:
 >   ```go
+>   import (
+>       "go.opentelemetry.io/otel"
+>       "go.opentelemetry.io/otel/propagation"
+>   )
+>
 >   otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
 >       propagation.TraceContext{},
 >       propagation.Baggage{},
 >   ))
 >   ```
-> - **Dependency note:** With Go's lazy module loading, an external module importing only `pkg/{event,outbox,relay,consumer}` pulls only runtime deps (`uuid`, `pgx/v5`, `kafka-go`, and the `otel` API)—not `testcontainers-go`, `toxiproxy/v2`, `prometheus/client_golang`, `otlptracegrpc`, or `grpc`.
+> - **Dependency note:** DualGuard is currently a single Go module (`go.mod` still lists `testcontainers-go`, `toxiproxy/v2`, `prometheus/client_golang`, `otlptracegrpc`, and `grpc` for tests/demos/observability, so they still appear in module-graph/SCA scans). For external Go `1.26+` callers importing only `pkg/{event,outbox,relay,consumer}`, Go's lazy module loading avoids compiling those unused packages—verify your own `go.mod`/`go.sum` with `go mod tidy`.
 
 ### Producer: Atomic Business Write + Outbox Enlistment
 
@@ -156,6 +162,7 @@ func placeOrder(ctx context.Context, pool *pgxpool.Pool, orderID string, amount 
 	evt := event.New("Order", orderID, "OrderPlaced", payload).
 		WithHeader("source", "order-service")
 
+	// Simplified example: match columns to your own orders schema.
 	// Domain INSERT and outbox INSERT share one atomic PostgreSQL ACID transaction.
 	return writer.WithTransaction(ctx, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx,
@@ -195,6 +202,7 @@ if err != nil {
 }
 
 c.Register("OrderPlaced", func(ctx context.Context, tx pgx.Tx, evt event.Envelope) error {
+	// Simplified example: match columns to your own shipments schema.
 	// Executed inside the same transaction that claims evt.ID in idempotency_keys.
 	_, err := tx.Exec(ctx,
 		"INSERT INTO shipments (order_id) VALUES ($1)",

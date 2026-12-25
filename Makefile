@@ -76,13 +76,13 @@ test:
 test-unit:
 	go test -v $(RACE) -count=1 ./...
 
-## Run integration tests (requires Docker / Testcontainers; -p 1 avoids parallel container resource spikes)
+## Run integration tests (requires Docker / Testcontainers; -p 1 avoids parallel container resource spikes; excludes benchmarks)
 test-integration:
-	go test -v $(RACE) -tags=integration -p 1 -count=1 ./...
+	@list="$$(go list -tags=integration ./...)" && pkgs="$$(printf '%s\n' "$$list" | grep -v '/benchmarks$$')" && test -n "$$pkgs" && go test -v $(RACE) -tags=integration -p 1 -count=1 $$pkgs
 
-## Run all tests (unit + integration)
+## Run all tests (unit + integration; excludes benchmarks)
 test-all:
-	go test -v $(RACE) -tags=integration -p 1 -count=1 ./...
+	@list="$$(go list -tags=integration ./...)" && pkgs="$$(printf '%s\n' "$$list" | grep -v '/benchmarks$$')" && test -n "$$pkgs" && go test -v $(RACE) -tags=integration -p 1 -count=1 $$pkgs
 
 ## Run event package tests only
 test-event:
