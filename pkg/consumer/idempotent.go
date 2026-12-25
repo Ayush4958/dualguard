@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -20,23 +21,7 @@ import (
 
 // Consumer runs a Kafka consumer group loop with PostgreSQL-backed transactional
 // deduplication, ensuring each registered handler runs at most once per event ID.
-type Consumer interface {
-	Register(eventType string, handler HandlerFunc)
-	Start(ctx context.Context) error
-	Close() error
-}
-
-type txRunner interface {
-	Begin(ctx context.Context) (pgx.Tx, error)
-}
-
-type messageReader interface {
-	FetchMessage(ctx context.Context) (kafka.Message, error)
-	CommitMessages(ctx context.Context, msgs ...kafka.Message) error
-	Close() error
-}
-
-type idempotentConsumer struct {
+type Consumer struct {
 	runner     txRunner
 	readerCfg  *kafka.ReaderConfig
 	brokers    []string
@@ -51,14 +36,26 @@ type idempotentConsumer struct {
 	handlers map[string]HandlerFunc
 	closed   bool
 
+	consecutiveCommitErrs atomic.Int64
+
 	closeOnce sync.Once
 	closeErr  error
+}
+
+type txRunner interface {
+	Begin(ctx context.Context) (pgx.Tx, error)
+}
+
+type messageReader interface {
+	FetchMessage(ctx context.Context) (kafka.Message, error)
+	CommitMessages(ctx context.Context, msgs ...kafka.Message) error
+	Close() error
 }
 
 // New constructs a production Idempotent Consumer backed by PostgreSQL and Kafka.
 // CommitInterval is explicitly disabled (0) so Kafka offsets are never auto-committed
 // before the local database transaction commits.
-func New(pool *pgxpool.Pool, brokers []string, groupID, topic string, opts ...Option) (Consumer, error) {
+func New(pool *pgxpool.Pool, brokers []string, groupID, topic string, opts ...Option) (*Consumer, error) {
 	if pool == nil {
 		return nil, fmt.Errorf("consumer: connection pool is nil")
 	}
@@ -91,8 +88,9 @@ func New(pool *pgxpool.Pool, brokers []string, groupID, topic string, opts ...Op
 		Brokers:                append([]string(nil), brokers...),
 		GroupID:                groupID,
 		Topic:                  topic,
-		StartOffset:            kafka.FirstOffset,
+		StartOffset:            cfg.StartOffset,
 		CommitInterval:         0, // Synchronous post-DB-commit offset tracking only.
+		Dialer:                 cfg.Dialer,
 		MinBytes:               1,
 		MaxBytes:               10e6,
 		MaxWait:                500 * time.Millisecond,
@@ -110,7 +108,7 @@ func New(pool *pgxpool.Pool, brokers []string, groupID, topic string, opts ...Op
 	return c, nil
 }
 
-func newWithDeps(runner txRunner, reader messageReader, store DedupStore, groupID string, cfg Config) (*idempotentConsumer, error) {
+func newWithDeps(runner txRunner, reader messageReader, store DedupStore, groupID string, cfg Config) (*Consumer, error) {
 	if reader == nil {
 		return nil, fmt.Errorf("consumer: message reader is nil")
 	}
@@ -122,7 +120,7 @@ func newWithDeps(runner txRunner, reader messageReader, store DedupStore, groupI
 	return c, nil
 }
 
-func newBaseConsumer(runner txRunner, store DedupStore, groupID string, cfg Config) (*idempotentConsumer, error) {
+func newBaseConsumer(runner txRunner, store DedupStore, groupID string, cfg Config) (*Consumer, error) {
 	if runner == nil {
 		return nil, fmt.Errorf("consumer: tx runner is nil")
 	}
@@ -136,10 +134,14 @@ func newBaseConsumer(runner txRunner, store DedupStore, groupID string, cfg Conf
 		return nil, err
 	}
 
-	return &idempotentConsumer{
+	serializer := cfg.Serializer
+	if serializer == nil {
+		serializer = event.JSONSerializer{}
+	}
+	return &Consumer{
 		runner:     runner,
 		store:      store,
-		serializer: event.JSONSerializer{},
+		serializer: serializer,
 		groupID:    groupID,
 		cfg:        cfg,
 		handlers:   make(map[string]HandlerFunc),
@@ -147,22 +149,24 @@ func newBaseConsumer(runner txRunner, store DedupStore, groupID string, cfg Conf
 }
 
 // Register binds eventType to handler. Call before Start.
-func (c *idempotentConsumer) Register(eventType string, handler HandlerFunc) {
+// Returns an error if eventType is blank or handler is nil.
+func (c *Consumer) Register(eventType string, handler HandlerFunc) error {
 	if strings.TrimSpace(eventType) == "" {
-		panic("consumer: eventType must not be empty")
+		return fmt.Errorf("consumer: eventType must not be empty")
 	}
 	if handler == nil {
-		panic("consumer: handler must not be nil")
+		return fmt.Errorf("consumer: handler must not be nil")
 	}
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.handlers[eventType] = handler
+	return nil
 }
 
 // Start runs the consumer loop and background TTL pruning worker until ctx is
 // canceled or a fatal non-recoverable error occurs. Always closes the reader on exit.
-func (c *idempotentConsumer) Start(ctx context.Context) error {
+func (c *Consumer) Start(ctx context.Context) error {
 	c.mu.RLock()
 	handlerCount := len(c.handlers)
 	c.mu.RUnlock()
@@ -231,7 +235,7 @@ func (c *idempotentConsumer) Start(ctx context.Context) error {
 		}
 
 		if err := c.processMessage(ctx, msg); err != nil {
-			if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+			if ctx.Err() != nil {
 				return nil
 			}
 			return err
@@ -239,7 +243,7 @@ func (c *idempotentConsumer) Start(ctx context.Context) error {
 	}
 }
 
-func (c *idempotentConsumer) acquireReader(ctx context.Context) (messageReader, error) {
+func (c *Consumer) acquireReader(ctx context.Context) (messageReader, error) {
 	c.mu.RLock()
 	existing := c.reader
 	closed := c.closed
@@ -255,7 +259,7 @@ func (c *idempotentConsumer) acquireReader(ctx context.Context) (messageReader, 
 		return nil, fmt.Errorf("consumer: message reader is nil")
 	}
 
-	waitForTopicPartitions(ctx, c.brokers, c.topic, c.cfg.Logger)
+	waitForTopicPartitions(ctx, c.brokers, c.topic, cfg.Dialer, c.cfg.Logger)
 	if ctx.Err() != nil {
 		return nil, nil
 	}
@@ -271,13 +275,13 @@ func (c *idempotentConsumer) acquireReader(ctx context.Context) (messageReader, 
 	return c.reader, nil
 }
 
-func (c *idempotentConsumer) currentReader() messageReader {
+func (c *Consumer) currentReader() messageReader {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.reader
 }
 
-func (c *idempotentConsumer) resetReader(ctx context.Context) (messageReader, error) {
+func (c *Consumer) resetReader(ctx context.Context) (messageReader, error) {
 	c.mu.Lock()
 	if c.closed || ctx.Err() != nil {
 		c.mu.Unlock()
@@ -294,7 +298,7 @@ func (c *idempotentConsumer) resetReader(ctx context.Context) (messageReader, er
 }
 
 // Close closes the underlying Kafka reader idempotently.
-func (c *idempotentConsumer) Close() error {
+func (c *Consumer) Close() error {
 	c.closeOnce.Do(func() {
 		c.mu.Lock()
 		c.closed = true
@@ -307,19 +311,21 @@ func (c *idempotentConsumer) Close() error {
 	return c.closeErr
 }
 
-func (c *idempotentConsumer) lookupHandler(eventType string) (HandlerFunc, bool) {
+func (c *Consumer) lookupHandler(eventType string) (HandlerFunc, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	h, ok := c.handlers[eventType]
 	return h, ok
 }
 
-func (c *idempotentConsumer) processMessage(ctx context.Context, msg kafka.Message) error {
+func (c *Consumer) processMessage(ctx context.Context, msg kafka.Message) error {
 	var env event.Envelope
 	if err := c.serializer.Unmarshal(msg.Value, &env); err != nil {
+		c.observer().OnError("decode_error")
 		return c.handleFailure(ctx, msg, fmt.Errorf("unmarshal envelope: %w", err))
 	}
 	if env.ID == uuid.Nil || strings.TrimSpace(env.EventType) == "" {
+		c.observer().OnError("invalid_envelope")
 		return c.handleFailure(ctx, msg, fmt.Errorf("invalid envelope metadata (id=%s, event_type=%q)", env.ID, env.EventType))
 	}
 
@@ -332,6 +338,7 @@ func (c *idempotentConsumer) processMessage(ctx context.Context, msg kafka.Messa
 			)
 			return c.commitOffset(ctx, msg)
 		}
+		c.observer().OnError(env.EventType)
 		return c.handleFailure(ctx, msg, fmt.Errorf("no handler registered for event type %q", env.EventType))
 	}
 
@@ -341,14 +348,29 @@ func (c *idempotentConsumer) processMessage(ctx context.Context, msg kafka.Messa
 	var lastErr error
 	for attempt := 0; attempt < c.cfg.MaxRetries; attempt++ {
 		if attempt > 0 && c.cfg.RetryBackoff > 0 {
-			if !sleepWithContext(ctx, c.cfg.RetryBackoff) {
+			if !sleepWithContext(ctx, retryBackoffDelay(attempt-1, c.cfg.RetryBackoff)) {
 				return ctx.Err()
 			}
 		}
 
-		err := c.executeInTransaction(ctx, msg, env, handler)
+		duplicate, err := c.executeInTransaction(ctx, env, handler)
 		if err == nil {
-			return nil
+			if duplicate {
+				c.observer().OnDedupHit(env.EventType)
+			} else {
+				var latency time.Duration
+				if !env.CreatedAt.IsZero() {
+					// Uses producer/consumer wall clocks; clamped for cross-host skew.
+					latency = time.Since(env.CreatedAt)
+					if latency < 0 {
+						latency = 0
+					}
+				}
+				c.observer().OnProcessed(env.EventType, latency)
+			}
+			// Commit Kafka offset only AFTER the DB transaction has committed or rolled back
+			// so pool connections are never held open during Kafka RPCs.
+			return c.commitOffset(ctx, msg)
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -369,10 +391,30 @@ func (c *idempotentConsumer) processMessage(ctx context.Context, msg kafka.Messa
 	return c.handleFailure(ctx, msg, lastErr)
 }
 
-func (c *idempotentConsumer) executeInTransaction(ctx context.Context, msg kafka.Message, env event.Envelope, handler HandlerFunc) error {
-	tx, err := c.runner.Begin(ctx)
+func retryBackoffDelay(retryIdx int, base time.Duration) time.Duration {
+	if base <= 0 {
+		return 0
+	}
+	maxDelay := 5 * time.Second
+	if base > maxDelay {
+		maxDelay = base
+	}
+	delay := base
+	for i := 0; i < retryIdx; i++ {
+		if delay >= maxDelay/2 {
+			return maxDelay
+		}
+		delay *= 2
+	}
+	return delay
+}
+
+func (c *Consumer) executeInTransaction(ctx context.Context, env event.Envelope, handler HandlerFunc) (duplicate bool, err error) {
+	beginCtx, beginCancel := context.WithTimeout(ctx, c.cfg.QueryTimeout)
+	tx, err := c.runner.Begin(beginCtx)
+	beginCancel()
 	if err != nil {
-		return fmt.Errorf("consumer: begin tx: %w", err)
+		return false, fmt.Errorf("consumer: begin tx: %w", err)
 	}
 
 	committed := false
@@ -390,40 +432,33 @@ func (c *idempotentConsumer) executeInTransaction(ctx context.Context, msg kafka
 
 	claimed, err := c.store.Claim(ctx, tx, env.ID.String(), handlerName, expiresAt)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	if !claimed {
-		// Duplicate delivery: skip business handler, discard no-op tx, commit Kafka offset.
+		// Duplicate delivery: skip business handler; deferred Rollback releases the
+		// DB connection immediately before the caller commits the Kafka offset.
 		c.cfg.Logger.Info("duplicate event detected, skipping handler",
 			"event_id", env.ID.String(),
 			"event_type", env.EventType,
 			"handler", handlerName,
 		)
-		c.observer().OnDedupHit(env.EventType)
-		return c.commitOffset(ctx, msg)
+		return true, nil
 	}
 
 	handlerCtx, cancel := context.WithTimeout(ctx, c.cfg.HandlerTimeout)
 	defer cancel()
 
 	if err := handler(handlerCtx, tx, env); err != nil {
-		return fmt.Errorf("consumer: handler %q for event %s: %w", handlerName, env.ID, err)
+		return false, fmt.Errorf("consumer: handler %q for event %s: %w", handlerName, env.ID, err)
 	}
 
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("consumer: commit tx for event %s: %w", env.ID, err)
+	commitCtx, commitCancel := context.WithTimeout(ctx, c.cfg.QueryTimeout)
+	defer commitCancel()
+	if err := tx.Commit(commitCtx); err != nil {
+		return false, fmt.Errorf("consumer: commit tx for event %s: %w", env.ID, err)
 	}
 	committed = true
-
-	var latency time.Duration
-	if !env.CreatedAt.IsZero() {
-		latency = time.Since(env.CreatedAt)
-		if latency < 0 {
-			latency = 0
-		}
-	}
-	c.observer().OnProcessed(env.EventType, latency)
 
 	c.cfg.Logger.Info("processed event atomically",
 		"event_id", env.ID.String(),
@@ -431,10 +466,10 @@ func (c *idempotentConsumer) executeInTransaction(ctx context.Context, msg kafka
 		"handler", handlerName,
 	)
 
-	return c.commitOffset(ctx, msg)
+	return false, nil
 }
 
-func (c *idempotentConsumer) commitOffset(ctx context.Context, msg kafka.Message) error {
+func (c *Consumer) commitOffset(ctx context.Context, msg kafka.Message) error {
 	// Preserve offset acknowledgment on graceful shutdown so already-committed DB
 	// transactions don't unnecessarily trigger redeliveries on restart.
 	commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.cfg.CommitTimeout)
@@ -448,19 +483,32 @@ func (c *idempotentConsumer) commitOffset(ctx context.Context, msg kafka.Message
 		if c.readerCfg != nil && ctx.Err() == nil {
 			// DB transaction + idempotency key already committed; a redelivery on transient
 			// offset-commit failure is safely trapped by the deduplication store.
-			c.cfg.Logger.Warn("kafka offset commit failed after DB commit; redelivery guarded by idempotency store",
-				"partition", msg.Partition,
-				"offset", msg.Offset,
-				"error", err,
-			)
+			streak := c.consecutiveCommitErrs.Add(1)
+			c.observer().OnError("offset_commit")
+			if streak >= 3 {
+				c.cfg.Logger.Error("repeated kafka offset commit failures after DB commit; check broker ACLs or group coordinator",
+					"partition", msg.Partition,
+					"offset", msg.Offset,
+					"consecutive_failures", streak,
+					"error", err,
+				)
+			} else {
+				c.cfg.Logger.Warn("kafka offset commit failed after DB commit; redelivery guarded by idempotency store",
+					"partition", msg.Partition,
+					"offset", msg.Offset,
+					"consecutive_failures", streak,
+					"error", err,
+				)
+			}
 			return nil
 		}
 		return fmt.Errorf("consumer: commit kafka offset (partition=%d offset=%d): %w", msg.Partition, msg.Offset, err)
 	}
+	c.consecutiveCommitErrs.Store(0)
 	return nil
 }
 
-func (c *idempotentConsumer) handleFailure(ctx context.Context, msg kafka.Message, cause error) error {
+func (c *Consumer) handleFailure(ctx context.Context, msg kafka.Message, cause error) error {
 	if c.cfg.DeadLetterHandler != nil {
 		if dlqErr := c.cfg.DeadLetterHandler(ctx, msg, cause); dlqErr != nil {
 			return fmt.Errorf("consumer: dead-letter handler failed (original=%v): %w", cause, dlqErr)
@@ -470,7 +518,7 @@ func (c *idempotentConsumer) handleFailure(ctx context.Context, msg kafka.Messag
 	return fmt.Errorf("consumer: %w", cause)
 }
 
-func (c *idempotentConsumer) runPruner(ctx context.Context) {
+func (c *Consumer) runPruner(ctx context.Context) {
 	ticker := time.NewTicker(c.cfg.CleanInterval)
 	defer ticker.Stop()
 
@@ -517,11 +565,19 @@ func sleepWithContext(ctx context.Context, d time.Duration) bool {
 // waitForTopicPartitions blocks until the target Kafka topic reports at least one
 // partition with an elected leader, preventing kafka-go ConsumerGroup from locking
 // its initial generation onto an empty partition assignment when a topic is auto-created.
-func waitForTopicPartitions(ctx context.Context, brokers []string, topic string, logger *slog.Logger) {
+func waitForTopicPartitions(ctx context.Context, brokers []string, topic string, dialer *kafka.Dialer, logger *slog.Logger) {
 	if len(brokers) == 0 || topic == "" {
 		return
 	}
-	dialer := &kafka.Dialer{Timeout: 3 * time.Second}
+	if dialer == nil {
+		dialer = &kafka.Dialer{Timeout: 3 * time.Second}
+	} else {
+		copied := *dialer
+		if copied.Timeout <= 0 {
+			copied.Timeout = 3 * time.Second
+		}
+		dialer = &copied
+	}
 	warned := false
 	for attempt := 0; ctx.Err() == nil; attempt++ {
 		if topicHasElectedPartitions(ctx, dialer, brokers, topic) {

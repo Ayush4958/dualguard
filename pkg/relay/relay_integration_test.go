@@ -285,12 +285,21 @@ func startRelayAsync(t *testing.T, r *relay.Relay) func() {
 	}
 }
 
+func mustNewWriter(t *testing.T, pool *pgxpool.Pool) outbox.Writer {
+	t.Helper()
+	w, err := outbox.NewWriter(pool)
+	if err != nil {
+		t.Fatalf("outbox.NewWriter: %v", err)
+	}
+	return w
+}
+
 func TestRelay_EndToEndDispatch(t *testing.T) {
 	pool, brokers := requireInfra(t)
 	topic := "e2e-dispatch-events"
 	createTopic(t, brokers[0], topic, 3)
 
-	writer := outbox.NewWriter(pool)
+	writer := mustNewWriter(t, pool)
 	const total = 50
 	expectedIDs := make(map[uuid.UUID]bool, total)
 
@@ -356,7 +365,7 @@ func TestRelay_ConcurrentWorkersNoDuplicates(t *testing.T) {
 	topic := "concurrent-workers-events"
 	createTopic(t, brokers[0], topic, 3)
 
-	writer := outbox.NewWriter(pool)
+	writer := mustNewWriter(t, pool)
 	const total = 200
 	ctx := context.Background()
 
@@ -410,7 +419,7 @@ func TestRelay_PerAggregatePartitionOrdering(t *testing.T) {
 	topic := "partition-ordering-events"
 	createTopic(t, brokers[0], topic, 3)
 
-	writer := outbox.NewWriter(pool)
+	writer := mustNewWriter(t, pool)
 	ctx := context.Background()
 	aggregates := []string{"ord-ordered-1", "ord-ordered-2"}
 	const perAgg = 20
@@ -433,10 +442,11 @@ func TestRelay_PerAggregatePartitionOrdering(t *testing.T) {
 		}
 	}
 
-	// Single worker guarantees chronological batch claiming without inter-worker races.
+	// Multi-worker strict ordering prevents interleaving and retry overtaking.
 	r, err := relay.New(pool, brokers,
 		relay.WithDefaultTopic(topic),
-		relay.WithWorkerCount(1),
+		relay.WithWorkerCount(4),
+		relay.WithStrictAggregateOrdering(true),
 		relay.WithBatchSize(50),
 		relay.WithPollInterval(20*time.Millisecond),
 		relay.WithPublishTimeout(30*time.Second),
@@ -526,7 +536,7 @@ func TestRelay_StaleInFlightRecovery(t *testing.T) {
 func TestRelay_RetryBackoffAndDeadLetter(t *testing.T) {
 	pool, brokers := requireInfra(t)
 	ctx := context.Background()
-	writer := outbox.NewWriter(pool)
+	writer := mustNewWriter(t, pool)
 
 	env := event.New("Order", "ord-deadletter", "OrderPlaced", []byte(`{"fail":true}`))
 	if err := writer.WithTransaction(ctx, func(tx pgx.Tx) error {
@@ -581,12 +591,38 @@ func TestRelay_RetryBackoffAndDeadLetter(t *testing.T) {
 	cfg.BaseBackoff = 150 * time.Millisecond
 	cfg.MaxBackoff = 300 * time.Millisecond
 	cfg.MaxRetries = 5
+	poller, err := relay.NewPollerWithConfig(pool, cfg)
+	if err != nil {
+		t.Fatalf("NewPollerWithConfig: %v", err)
+	}
+	claimed, err := poller.ClaimBatch(ctx, 10)
+	if err != nil || len(claimed) != 1 || claimed[0].Envelope.ID != transient.ID {
+		t.Fatalf("ClaimBatch transient failed: len=%d err=%v", len(claimed), err)
+	}
 	marker, err := relay.NewMarker(pool, cfg)
 	if err != nil {
 		t.Fatalf("NewMarker: %v", err)
 	}
+	// A stale fencing token must NOT modify the active IN_FLIGHT claim.
+	staleToken := uuid.Must(uuid.NewV7())
 	if err := marker.MarkFailed(ctx, []relay.FailureUpdate{{
 		EventID:    transient.ID,
+		ClaimToken: staleToken,
+		RetryCount: 0,
+		Err:        errors.New("zombie worker failure"),
+	}}); err != nil {
+		t.Fatalf("stale MarkFailed returned unexpected error: %v", err)
+	}
+	var statusAfterStale string
+	if err := pool.QueryRow(ctx, `SELECT status FROM outbox_events WHERE id = $1`, transient.ID).Scan(&statusAfterStale); err != nil {
+		t.Fatalf("query status after stale fence: %v", err)
+	}
+	if statusAfterStale != "IN_FLIGHT" {
+		t.Fatalf("stale fencing token clobbered active claim: status=%s", statusAfterStale)
+	}
+	if err := marker.MarkFailed(ctx, []relay.FailureUpdate{{
+		EventID:    transient.ID,
+		ClaimToken: claimed[0].ClaimToken,
 		RetryCount: 0,
 		Err:        errors.New("transient broker timeout"),
 	}}); err != nil {

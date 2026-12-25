@@ -1,6 +1,9 @@
 package outbox
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
 
 const (
 	// DefaultTableName is the default outbox table name.
@@ -30,23 +33,32 @@ func DefaultConfig() Config {
 	}
 }
 
+// Validate checks Config bounds and rejects empty table names or non-positive timeouts.
+func (c *Config) Validate() error {
+	if _, err := sanitizeTableName(c.TableName); err != nil {
+		return err
+	}
+	if c.QueryTimeout <= 0 {
+		return fmt.Errorf("outbox: query timeout must be positive, got %v", c.QueryTimeout)
+	}
+	return nil
+}
+
 // Option is a functional option for configuring the outbox Writer.
 type Option func(*Config)
 
 // WithTableName overrides the default outbox table name.
+// Empty or invalid values are stored so NewWriter fails validation.
 func WithTableName(name string) Option {
 	return func(c *Config) {
-		if name != "" {
-			c.TableName = name
-		}
+		c.TableName = name
 	}
 }
 
 // WithQueryTimeout overrides the default per-query context deadline.
+// Non-positive values are stored so NewWriter fails validation.
 func WithQueryTimeout(d time.Duration) Option {
 	return func(c *Config) {
-		if d > 0 {
-			c.QueryTimeout = d
-		}
+		c.QueryTimeout = d
 	}
 }

@@ -141,7 +141,9 @@ dualguard/
 │   │   │   ├── 000001_create_outbox_table.down.sql
 │   │   │   ├── 000001_create_outbox_table.up.sql
 │   │   │   ├── 000002_add_relay_columns_and_indexes.down.sql
-│   │   │   └── 000002_add_relay_columns_and_indexes.up.sql
+│   │   │   ├── 000002_add_relay_columns_and_indexes.up.sql
+│   │   │   ├── 000003_add_claim_token_and_indexes.down.sql
+│   │   │   └── 000003_add_claim_token_and_indexes.up.sql
 │   │   ├── options.go
 │   │   ├── trace.go
 │   │   ├── writer.go
@@ -187,15 +189,15 @@ Exported packages designed for external import.
 
 | Path | Type | Purpose |
 |---|---|---|
-| `pkg/event/envelope.go` | Go Source | Defines the canonical `event.Envelope` (UUIDv7, aggregate metadata, headers). |
+| `pkg/event/envelope.go` | Go Source | Defines canonical `event.Envelope` (UUIDv7, `json.RawMessage` payload for readable JSON in Kafka, headers). |
 | `pkg/event/serializer.go` | Go Source | Payload serialization interfaces and JSON encoder/decoder. |
-| `pkg/outbox/writer.go` | Go Source | Atomic outbox enlistment API (`WithTransaction` and `Enqueue` via `pgx.Tx`). |
+| `pkg/outbox/writer.go` | Go Source | Fail-fast outbox enlistment API (`NewWriter` returning `(Writer, error)`, `WithTransaction`, `Enqueue`). |
 | `pkg/outbox/trace.go` | Go Source | Clones caller headers and injects active W3C `traceparent` context cleanly before JSONB write. |
 | `pkg/outbox/options.go` | Go Source | Configuration types (table name, batch limits, poll timeouts). |
 | `pkg/outbox/writer_unit_test.go` | Go Source | Fast unit tests checking validation, defaults, and guard conditions (no Docker). |
 | `pkg/outbox/writer_integration_test.go` | Go Source (`//go:build integration`) | Containerized PostgreSQL integration tests proving atomic commit and rollback. |
 | `pkg/outbox/migrations/*.sql` | Raw SQL | Versioned DDL migrations defining `outbox_events` and index optimization. |
-| `pkg/consumer/idempotent.go` | Go Source | Kafka consumer loop (`FetchMessage` + transactional `Claim` + `CommitMessages`). |
+| `pkg/consumer/idempotent.go` | Go Source | Concrete `*Consumer` Kafka loop (`FetchMessage`, error-returning `Register`, transactional `Claim`, post-tx `CommitMessages`). |
 | `pkg/consumer/observer.go` | Go Source | Decoupled consumer lifecycle callbacks (`OnProcessed`, `OnDedupHit`, `OnError`) and `WithObserver`. |
 | `pkg/consumer/trace.go` | Go Source | Extracts W3C traceparent from Kafka/Envelope headers into `consumer.process` spans. |
 | `pkg/consumer/dedup_store.go` | Go Source | PostgreSQL deduplication store (`INSERT ... ON CONFLICT DO NOTHING` + `PruneExpired`). |

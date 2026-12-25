@@ -66,7 +66,9 @@ func newPGXDedupStore(pool *pgxpool.Pool, cfg Config) (*pgxDedupStore, error) {
 			SELECT key, handler_name
 			FROM %s
 			WHERE expires_at < NOW()
+			ORDER BY expires_at ASC
 			LIMIT $1
+			FOR UPDATE SKIP LOCKED
 		)
 		DELETE FROM %s AS k
 		USING expired

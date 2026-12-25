@@ -74,7 +74,10 @@ func main() {
 		logger.Error("failed to initialize idempotent consumer", "error", err)
 		os.Exit(1)
 	}
-	c.Register("OrderPlaced", handler.HandleOrderPlaced)
+	if err := c.Register("OrderPlaced", handler.HandleOrderPlaced); err != nil {
+		logger.Error("failed to register event handler", "error", err)
+		os.Exit(1)
+	}
 
 	srv := &http.Server{
 		Addr:              *httpAddr,

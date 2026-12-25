@@ -41,36 +41,42 @@ type pgxWriter struct {
 	pool        *pgxpool.Pool
 	cfg         Config
 	insertQuery string
-	configErr   error
 }
 
 // NewWriter creates a Writer backed by the given pgx connection pool.
-// Options override the default configuration (table name, query timeout).
-func NewWriter(pool *pgxpool.Pool, opts ...Option) Writer {
+// It fails fast if pool is nil or any configured option is invalid.
+func NewWriter(pool *pgxpool.Pool, opts ...Option) (Writer, error) {
+	if pool == nil {
+		return nil, fmt.Errorf("outbox: connection pool is nil")
+	}
+
 	cfg := DefaultConfig()
 	for _, opt := range opts {
 		if opt != nil {
 			opt(&cfg)
 		}
 	}
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
 
 	sanitizedTable, err := sanitizeTableName(cfg.TableName)
-	var insertQuery string
-	if err == nil {
-		insertQuery = fmt.Sprintf(`
-			INSERT INTO %s (
-				id, aggregate_type, aggregate_id, event_type,
-				payload, headers, status, retry_count, created_at
-			) VALUES ($1, $2, $3, $4, $5, $6, 'PENDING', 0, $7)
-		`, sanitizedTable)
+	if err != nil {
+		return nil, err
 	}
+
+	insertQuery := fmt.Sprintf(`
+		INSERT INTO %s (
+			id, aggregate_type, aggregate_id, event_type,
+			payload, headers, status, retry_count, created_at
+		) VALUES ($1, $2, $3, $4, $5, $6, 'PENDING', 0, $7)
+	`, sanitizedTable)
 
 	return &pgxWriter{
 		pool:        pool,
 		cfg:         cfg,
 		insertQuery: insertQuery,
-		configErr:   err,
-	}
+	}, nil
 }
 
 func sanitizeTableName(tableName string) (string, error) {
@@ -96,9 +102,6 @@ func sanitizeTableName(tableName string) (string, error) {
 // A deferred Rollback uses context.WithoutCancel so cleanup still executes
 // if the caller's context was canceled or timed out mid-callback.
 func (w *pgxWriter) WithTransaction(ctx context.Context, fn func(tx pgx.Tx) error) error {
-	if w.configErr != nil {
-		return w.configErr
-	}
 	if w.pool == nil {
 		return fmt.Errorf("outbox: connection pool is nil")
 	}
@@ -106,7 +109,9 @@ func (w *pgxWriter) WithTransaction(ctx context.Context, fn func(tx pgx.Tx) erro
 		return fmt.Errorf("outbox: transaction callback is nil")
 	}
 
-	tx, err := w.pool.Begin(ctx)
+	beginCtx, beginCancel := context.WithTimeout(ctx, w.cfg.QueryTimeout)
+	tx, err := w.pool.Begin(beginCtx)
+	beginCancel()
 	if err != nil {
 		return fmt.Errorf("outbox: begin transaction: %w", err)
 	}
@@ -125,7 +130,9 @@ func (w *pgxWriter) WithTransaction(ctx context.Context, fn func(tx pgx.Tx) erro
 		return err
 	}
 
-	if err := tx.Commit(ctx); err != nil {
+	commitCtx, commitCancel := context.WithTimeout(ctx, w.cfg.QueryTimeout)
+	defer commitCancel()
+	if err := tx.Commit(commitCtx); err != nil {
 		return fmt.Errorf("outbox: commit transaction: %w", err)
 	}
 	committed = true
@@ -141,9 +148,6 @@ func (w *pgxWriter) WithTransaction(ctx context.Context, fn func(tx pgx.Tx) erro
 // pgx.Tx the caller passes in. This is the fundamental atomicity contract:
 // the business insert and the outbox insert live in the same BEGIN...COMMIT.
 func (w *pgxWriter) Enqueue(ctx context.Context, tx pgx.Tx, evt event.Envelope) error {
-	if w.configErr != nil {
-		return w.configErr
-	}
 	if tx == nil {
 		return fmt.Errorf("outbox: transaction is nil")
 	}
@@ -162,6 +166,8 @@ func (w *pgxWriter) Enqueue(ctx context.Context, tx pgx.Tx, evt event.Envelope) 
 	createdAt := evt.CreatedAt
 	if createdAt.IsZero() {
 		createdAt = time.Now().UTC()
+	} else {
+		createdAt = createdAt.UTC()
 	}
 
 	queryCtx, cancel := context.WithTimeout(ctx, w.cfg.QueryTimeout)
@@ -172,7 +178,7 @@ func (w *pgxWriter) Enqueue(ctx context.Context, tx pgx.Tx, evt event.Envelope) 
 		evt.AggregateType,
 		evt.AggregateID,
 		evt.EventType,
-		evt.Payload,
+		[]byte(evt.Payload),
 		headersJSON,
 		createdAt,
 	)

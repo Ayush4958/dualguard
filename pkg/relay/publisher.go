@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -37,8 +38,10 @@ type kafkaPublisher struct {
 	timeout       time.Duration
 }
 
-// NewKafkaPublisher creates a Kafka-backed Publisher configured for deterministic
-// per-aggregate partition ordering (&kafka.Hash{}) and full-ISR durability (RequireAll).
+// NewKafkaPublisher creates a Kafka-backed Publisher routing records by
+// AggregateID (&kafka.Hash{}) with full-ISR durability (RequireAll).
+// Combine with WithStrictAggregateOrdering(true) when strict per-aggregate
+// ordering is required across multiple workers and retries.
 func NewKafkaPublisher(brokers []string, cfg Config) (Publisher, error) {
 	if len(brokers) == 0 {
 		return nil, fmt.Errorf("relay: kafka brokers list is empty")
@@ -51,26 +54,34 @@ func NewKafkaPublisher(brokers []string, cfg Config) (Publisher, error) {
 		Addr:                   kafka.TCP(brokers...),
 		Balancer:               &kafka.Hash{},
 		RequiredAcks:           kafka.RequireAll,
-		AllowAutoTopicCreation: true,
+		AllowAutoTopicCreation: cfg.AllowAutoTopicCreation,
 		BatchTimeout:           10 * time.Millisecond,
+		Transport:              cfg.Transport,
 	}
 
-	return newKafkaPublisherWithWriter(writer, cfg.ResolveTopic, cfg.PublishTimeout), nil
+	return newKafkaPublisherWithDeps(writer, cfg.ResolveTopic, cfg.Serializer, cfg.PublishTimeout), nil
 }
 
 func newKafkaPublisherWithWriter(writer kafkaBatchWriter, resolver TopicResolver, timeout time.Duration) *kafkaPublisher {
+	return newKafkaPublisherWithDeps(writer, resolver, event.JSONSerializer{}, timeout)
+}
+
+func newKafkaPublisherWithDeps(writer kafkaBatchWriter, resolver TopicResolver, serializer event.Serializer, timeout time.Duration) *kafkaPublisher {
 	if timeout <= 0 {
 		timeout = DefaultPublishTimeout
 	}
+	if serializer == nil {
+		serializer = event.JSONSerializer{}
+	}
 	return &kafkaPublisher{
 		writer:        writer,
-		serializer:    event.JSONSerializer{},
+		serializer:    serializer,
 		topicResolver: resolver,
 		timeout:       timeout,
 	}
 }
 
-// PublishBatch serializes each Envelope to JSON, partitions by AggregateID, and
+// PublishBatch serializes each Envelope, partitions by AggregateID, and
 // publishes to Kafka. Partial batch failures (kafka.WriteErrors) are mapped 1:1
 // to each event's PublishResult so already-ACKed events are still marked PUBLISHED.
 func (p *kafkaPublisher) PublishBatch(ctx context.Context, records []OutboxRecord) ([]PublishResult, error) {
@@ -85,6 +96,12 @@ func (p *kafkaPublisher) PublishBatch(ctx context.Context, records []OutboxRecor
 	for i, rec := range records {
 		results[i] = PublishResult{EventID: rec.Envelope.ID}
 
+		topic := strings.TrimSpace(p.topicResolver(rec.Envelope))
+		if topic == "" {
+			results[i].Err = fmt.Errorf("resolved kafka topic is empty for event %s", rec.Envelope.ID)
+			continue
+		}
+
 		value, err := p.serializer.Marshal(rec.Envelope)
 		if err != nil {
 			results[i].Err = fmt.Errorf("serialize envelope: %w", err)
@@ -92,7 +109,7 @@ func (p *kafkaPublisher) PublishBatch(ctx context.Context, records []OutboxRecor
 		}
 
 		msgs = append(msgs, kafka.Message{
-			Topic:   p.topicResolver(rec.Envelope),
+			Topic:   topic,
 			Key:     []byte(rec.Envelope.AggregateID),
 			Value:   value,
 			Headers: buildKafkaHeaders(rec.Envelope),
@@ -102,7 +119,7 @@ func (p *kafkaPublisher) PublishBatch(ctx context.Context, records []OutboxRecor
 	}
 
 	if len(msgs) == 0 {
-		return results, fmt.Errorf("relay: all %d events failed serialization", len(records))
+		return results, fmt.Errorf("relay: all %d events failed serialization or topic resolution", len(records))
 	}
 
 	pubCtx, cancel := context.WithTimeout(ctx, p.timeout)
@@ -137,12 +154,24 @@ func (p *kafkaPublisher) Close() error {
 	return p.writer.Close()
 }
 
+func isReservedHeader(key string) bool {
+	switch strings.ToLower(key) {
+	case "x-event-id", "x-event-type", "x-aggregate-type", "x-aggregate-id":
+		return true
+	default:
+		return false
+	}
+}
+
 func buildKafkaHeaders(env event.Envelope) []kafka.Header {
 	headers := make([]kafka.Header, 0, len(env.Headers)+4)
 
 	if len(env.Headers) > 0 {
 		keys := make([]string, 0, len(env.Headers))
 		for k := range env.Headers {
+			if isReservedHeader(k) {
+				continue
+			}
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)

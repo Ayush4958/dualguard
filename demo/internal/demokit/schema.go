@@ -127,12 +127,23 @@ func EnsureOutboxSchema(ctx context.Context, pool *pgxpool.Pool) error {
 			created_at      TIMESTAMPTZ     NOT NULL DEFAULT NOW(),
 			published_at    TIMESTAMPTZ,
 			claimed_at      TIMESTAMPTZ,
+			claim_token     UUID,
 			next_retry_at   TIMESTAMPTZ     NOT NULL DEFAULT NOW()
 		);
 
-		CREATE INDEX IF NOT EXISTS idx_outbox_events_pending
-		ON outbox_events (next_retry_at ASC, created_at ASC)
+		ALTER TABLE outbox_events
+			ADD COLUMN IF NOT EXISTS claim_token UUID;
+
+		CREATE INDEX IF NOT EXISTS idx_outbox_events_pending_v2
+		ON outbox_events (created_at ASC, id ASC)
+		INCLUDE (next_retry_at)
 		WHERE status = 'PENDING';
+
+		DROP INDEX IF EXISTS idx_outbox_events_pending;
+
+		CREATE INDEX IF NOT EXISTS idx_outbox_events_aggregate_active
+		ON outbox_events (aggregate_type, aggregate_id, created_at ASC, id ASC)
+		WHERE status IN ('PENDING', 'IN_FLIGHT');
 
 		CREATE INDEX IF NOT EXISTS idx_outbox_events_inflight
 		ON outbox_events (claimed_at ASC)

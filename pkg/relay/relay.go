@@ -2,11 +2,11 @@ package relay
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -32,7 +32,7 @@ func New(pool *pgxpool.Pool, brokers []string, opts ...Option) (*Relay, error) {
 		return nil, err
 	}
 
-	poller, err := NewPoller(pool, cfg.TableName, cfg.QueryTimeout)
+	poller, err := NewPollerWithConfig(pool, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -84,11 +84,8 @@ func NewWithDeps(poller Poller, publisher Publisher, marker Marker, cleaner Clea
 func (r *Relay) Start(ctx context.Context) error {
 	var wg sync.WaitGroup
 
-	// Run one immediate stale-lease sweep at startup to recover any rows left
-	// IN_FLIGHT by an earlier abrupt process crash.
-	if reclaimed, err := r.poller.ReclaimStale(ctx, r.cfg.ClaimTimeout, r.cfg.BatchSize); err != nil && ctx.Err() == nil {
-		r.cfg.Logger.Warn("initial stale lease sweep failed", "error", err)
-	} else if reclaimed > 0 {
+	// Drain stale IN_FLIGHT leases left behind by an earlier abrupt process crash.
+	if reclaimed := r.reclaimAllStale(ctx); reclaimed > 0 {
 		r.observer().OnStaleReclaim(reclaimed)
 		r.cfg.Logger.Info("reclaimed stale in-flight events on startup", "count", reclaimed)
 	}
@@ -164,56 +161,97 @@ func (r *Relay) processOnce(ctx context.Context, workerID int) (fullBatch bool, 
 	results, pubErr := r.publisher.PublishBatch(pubCtx, records)
 	pubDuration := time.Since(pubStart)
 
-	publishedIDs := make([]uuid.UUID, 0, len(records))
+	publishedClaims := make([]ClaimRef, 0, len(records))
+	var publishedEventTypes []string
+	var releasedClaims []ClaimRef
 	var failures []FailureUpdate
+	var failedEventTypes []string
 
 	if len(results) == len(records) {
 		for i, res := range results {
+			claim := ClaimRef{EventID: res.EventID, ClaimToken: records[i].ClaimToken}
 			if res.Err == nil {
-				publishedIDs = append(publishedIDs, res.EventID)
-				r.observer().OnEventPublished(records[i].Envelope.EventType)
+				publishedClaims = append(publishedClaims, claim)
+				publishedEventTypes = append(publishedEventTypes, records[i].Envelope.EventType)
+			} else if ctx.Err() != nil && isCancelErr(res.Err) {
+				releasedClaims = append(releasedClaims, claim)
 			} else {
 				failures = append(failures, FailureUpdate{
 					EventID:    res.EventID,
+					ClaimToken: records[i].ClaimToken,
 					RetryCount: records[i].RetryCount,
 					Err:        res.Err,
 				})
-				r.observer().OnEventFailed(records[i].Envelope.EventType)
+				failedEventTypes = append(failedEventTypes, records[i].Envelope.EventType)
 			}
 		}
 	} else {
 		for _, rec := range records {
+			if ctx.Err() != nil && (pubErr == nil || isCancelErr(pubErr)) {
+				releasedClaims = append(releasedClaims, ClaimRef{
+					EventID:    rec.Envelope.ID,
+					ClaimToken: rec.ClaimToken,
+				})
+				continue
+			}
 			failures = append(failures, FailureUpdate{
 				EventID:    rec.Envelope.ID,
+				ClaimToken: rec.ClaimToken,
 				RetryCount: rec.RetryCount,
 				Err:        pubErr,
 			})
-			r.observer().OnEventFailed(rec.Envelope.EventType)
+			failedEventTypes = append(failedEventTypes, rec.Envelope.EventType)
 		}
 	}
-	endPublishBatchSpan(span, len(publishedIDs), len(failures), pubErr)
-	r.observer().OnPublishBatch(pubDuration, len(publishedIDs), len(failures))
+	endPublishBatchSpan(span, len(publishedClaims), len(failures), pubErr)
 
 	// Preserve status marking on graceful shutdown so broker-ACKed messages are
-	// not needlessly left IN_FLIGHT for redelivery.
+	// not needlessly left IN_FLIGHT for redelivery, while canceled publishes are
+	// released back to PENDING without consuming retry budget.
 	markCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), r.cfg.QueryTimeout)
 	defer cancel()
 
-	if len(publishedIDs) > 0 {
-		if err := r.marker.MarkPublished(markCtx, publishedIDs); err != nil {
-			r.cfg.Logger.Error("failed to mark events published", "worker_id", workerID, "count", len(publishedIDs), "error", err)
+	markErr := false
+	confirmedPublished := 0
+	confirmedFailed := 0
+
+	if len(publishedClaims) > 0 {
+		if err := r.marker.MarkPublished(markCtx, publishedClaims); err != nil {
+			markErr = true
+			r.cfg.Logger.Error("failed to mark events published", "worker_id", workerID, "count", len(publishedClaims), "error", err)
 		} else {
+			confirmedPublished = len(publishedClaims)
+			for _, et := range publishedEventTypes {
+				r.observer().OnEventPublished(et)
+			}
 			r.cfg.Logger.Info("published outbox batch",
 				"worker_id", workerID,
-				"count", len(publishedIDs),
+				"count", len(publishedClaims),
+			)
+		}
+	}
+
+	if len(releasedClaims) > 0 {
+		if err := r.marker.ReleaseClaims(markCtx, releasedClaims); err != nil {
+			markErr = true
+			r.cfg.Logger.Error("failed to release canceled claims on shutdown", "worker_id", workerID, "count", len(releasedClaims), "error", err)
+		} else {
+			r.cfg.Logger.Info("released in-flight claims without penalty on shutdown",
+				"worker_id", workerID,
+				"count", len(releasedClaims),
 			)
 		}
 	}
 
 	if len(failures) > 0 {
 		if err := r.marker.MarkFailed(markCtx, failures); err != nil {
+			markErr = true
 			r.cfg.Logger.Error("failed to mark events failed", "worker_id", workerID, "count", len(failures), "error", err)
 		} else {
+			confirmedFailed = len(failures)
+			for _, et := range failedEventTypes {
+				r.observer().OnEventFailed(et)
+			}
 			r.cfg.Logger.Warn("scheduled retry for failed outbox events",
 				"worker_id", workerID,
 				"count", len(failures),
@@ -222,7 +260,36 @@ func (r *Relay) processOnce(ctx context.Context, workerID int) (fullBatch bool, 
 		}
 	}
 
-	return len(records) == r.cfg.BatchSize, len(failures) > 0
+	r.observer().OnPublishBatch(pubDuration, confirmedPublished, confirmedFailed)
+
+	return len(records) == r.cfg.BatchSize, len(failures) > 0 || markErr
+}
+
+func (r *Relay) reclaimAllStale(ctx context.Context) int64 {
+	var total int64
+	for {
+		if ctx.Err() != nil {
+			return total
+		}
+		reclaimed, err := r.poller.ReclaimStale(ctx, r.cfg.ClaimTimeout, r.cfg.BatchSize)
+		if err != nil {
+			if ctx.Err() == nil {
+				r.cfg.Logger.Warn("stale lease sweep failed", "error", err)
+			}
+			return total
+		}
+		total += reclaimed
+		if reclaimed < int64(r.cfg.BatchSize) {
+			return total
+		}
+		if !sleepWithContext(ctx, 10*time.Millisecond) {
+			return total
+		}
+	}
+}
+
+func isCancelErr(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 func (r *Relay) runReaper(ctx context.Context) {
@@ -238,14 +305,7 @@ func (r *Relay) runReaper(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			reclaimed, err := r.poller.ReclaimStale(ctx, r.cfg.ClaimTimeout, r.cfg.BatchSize)
-			if err != nil {
-				if ctx.Err() == nil {
-					r.cfg.Logger.Warn("stale lease reaper failed", "error", err)
-				}
-				continue
-			}
-			if reclaimed > 0 {
+			if reclaimed := r.reclaimAllStale(ctx); reclaimed > 0 {
 				r.observer().OnStaleReclaim(reclaimed)
 				r.cfg.Logger.Warn("reclaimed stale in-flight outbox rows", "count", reclaimed)
 			}

@@ -270,7 +270,7 @@ func waitUntilCount(t *testing.T, pool *pgxpool.Pool, query string, want int, ti
 	t.Fatalf("timed out waiting for %q = %d (last=%d)", query, want, final)
 }
 
-func startConsumerAsync(t *testing.T, c consumer.Consumer) func() {
+func startConsumerAsync(t *testing.T, c *consumer.Consumer) func() {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -298,13 +298,15 @@ func TestConsumer_DuplicateSuppression(t *testing.T) {
 	}
 
 	var handlerCalls atomic.Int32
-	c.Register("OrderPlaced", func(ctx context.Context, tx pgx.Tx, evt event.Envelope) error {
+	if err := c.Register("OrderPlaced", func(ctx context.Context, tx pgx.Tx, evt event.Envelope) error {
 		handlerCalls.Add(1)
 		_, err := tx.Exec(ctx, `
 			INSERT INTO processed_orders (event_id, order_id, handler) VALUES ($1, $2, 'shipping')
 		`, evt.ID, evt.AggregateID)
 		return err
-	})
+	}); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
 
 	stop := startConsumerAsync(t, c)
 	defer stop()
@@ -316,7 +318,8 @@ func TestConsumer_DuplicateSuppression(t *testing.T) {
 	// Produce exact same event ID twice.
 	produceEnvelopes(t, brokers, topic, dup, dup)
 
-	waitUntilCount(t, pool, "SELECT COUNT(*) FROM processed_orders WHERE event_id = '"+fixedID.String()+"'", 1, 15*time.Second)
+	// Allow cold KRaft __consumer_offsets election on the first consumer group join.
+	waitUntilCount(t, pool, "SELECT COUNT(*) FROM processed_orders WHERE event_id = '"+fixedID.String()+"'", 1, 30*time.Second)
 	// Allow time for the second duplicate delivery to pass through the consumer loop.
 	time.Sleep(1 * time.Second)
 
@@ -342,7 +345,10 @@ func TestConsumer_EndToEndOutboxToIdempotentConsumer(t *testing.T) {
 	createTopic(t, brokers[0], topic, 3)
 
 	ctx := context.Background()
-	writer := outbox.NewWriter(pool)
+	writer, err := outbox.NewWriter(pool)
+	if err != nil {
+		t.Fatalf("outbox.NewWriter: %v", err)
+	}
 
 	const total = 25
 	for i := 0; i < total; i++ {
@@ -381,12 +387,14 @@ func TestConsumer_EndToEndOutboxToIdempotentConsumer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("consumer.New: %v", err)
 	}
-	c.Register("OrderPlaced", func(ctx context.Context, tx pgx.Tx, evt event.Envelope) error {
+	if err := c.Register("OrderPlaced", func(ctx context.Context, tx pgx.Tx, evt event.Envelope) error {
 		_, err := tx.Exec(ctx, `
 			INSERT INTO processed_orders (event_id, order_id, handler) VALUES ($1, $2, 'shipping-e2e')
 		`, evt.ID, evt.AggregateID)
 		return err
-	})
+	}); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
 	stopConsumer := startConsumerAsync(t, c)
 	defer stopConsumer()
 
@@ -409,7 +417,7 @@ func TestConsumer_RollbackOnHandlerFailureThenRecover(t *testing.T) {
 	}
 
 	var attempt atomic.Int32
-	c.Register("OrderPlaced", func(ctx context.Context, tx pgx.Tx, evt event.Envelope) error {
+	if err := c.Register("OrderPlaced", func(ctx context.Context, tx pgx.Tx, evt event.Envelope) error {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO processed_orders (event_id, order_id, handler) VALUES ($1, $2, 'retry-handler')
 		`, evt.ID, evt.AggregateID); err != nil {
@@ -419,7 +427,9 @@ func TestConsumer_RollbackOnHandlerFailureThenRecover(t *testing.T) {
 			return errors.New("simulated downstream failure after insert")
 		}
 		return nil
-	})
+	}); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
 
 	stop := startConsumerAsync(t, c)
 	defer stop()
@@ -446,17 +456,19 @@ func TestConsumer_MultipleHandlersSameEventID(t *testing.T) {
 	topic := "consumer-multi-handler"
 	createTopic(t, brokers[0], topic, 1)
 
-	newHandler := func(group string) consumer.Consumer {
+	newHandler := func(group string) *consumer.Consumer {
 		c, err := consumer.New(pool, brokers, group, topic, consumer.WithLogger(quietLogger()))
 		if err != nil {
 			t.Fatalf("consumer.New(%s): %v", group, err)
 		}
-		c.Register("OrderPlaced", func(ctx context.Context, tx pgx.Tx, evt event.Envelope) error {
+		if err := c.Register("OrderPlaced", func(ctx context.Context, tx pgx.Tx, evt event.Envelope) error {
 			_, err := tx.Exec(ctx, `
 				INSERT INTO processed_orders (event_id, order_id, handler) VALUES ($1, $2, $3)
 			`, evt.ID, evt.AggregateID, group)
 			return err
-		})
+		}); err != nil {
+			t.Fatalf("Register(%s): %v", group, err)
+		}
 		return c
 	}
 

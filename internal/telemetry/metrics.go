@@ -5,19 +5,34 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"regexp"
+	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
-	"github.com/Ayush4958/dualguard/pkg/relay"
 	"github.com/Ayush4958/dualguard/pkg/consumer"
+	"github.com/Ayush4958/dualguard/pkg/relay"
 )
 
-var validTableNameRe = regexp.MustCompile(`^[a-zA-Z0-9_.]+$`)
+func sanitizeLagTableName(tableName string) (string, error) {
+	if strings.TrimSpace(tableName) == "" {
+		return "", fmt.Errorf("telemetry: table name is empty")
+	}
+	parts := strings.Split(tableName, ".")
+	if len(parts) > 2 {
+		return "", fmt.Errorf("telemetry: invalid table name %q", tableName)
+	}
+	for _, part := range parts {
+		if strings.TrimSpace(part) == "" {
+			return "", fmt.Errorf("telemetry: invalid table name %q", tableName)
+		}
+	}
+	return pgx.Identifier(parts).Sanitize(), nil
+}
 
 // Metrics bundles all Prometheus metric families for DualGuard services, relays,
 // idempotent consumers, and the naive dual-write comparison baseline.
@@ -263,9 +278,10 @@ func StartOutboxLagCollector(ctx context.Context, pool *pgxpool.Pool, m *Metrics
 	if tableName == "" {
 		tableName = "outbox_events"
 	}
-	if !validTableNameRe.MatchString(tableName) {
+	sanitizedTable, err := sanitizeLagTableName(tableName)
+	if err != nil {
 		if logger != nil {
-			logger.Warn("refusing outbox lag collector with unsafe table name", "table", tableName)
+			logger.Warn("refusing outbox lag collector with unsafe table name", "table", tableName, "error", err)
 		}
 		return
 	}
@@ -278,52 +294,72 @@ func StartOutboxLagCollector(ctx context.Context, pool *pgxpool.Pool, m *Metrics
 		FROM %s
 		WHERE status IN ('PENDING', 'IN_FLIGHT', 'FAILED')
 		GROUP BY status
-	`, tableName)
+	`, sanitizedTable)
 	ageQuery := fmt.Sprintf(`
 		SELECT COALESCE(EXTRACT(EPOCH FROM (NOW() - MIN(created_at))), 0)::float8
 		FROM %s
 		WHERE status = 'PENDING'
-	`, tableName)
+	`, sanitizedTable)
 
 	collect := func() {
-		qCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		defer cancel()
-
 		counts := map[string]float64{
 			"PENDING":   0,
 			"IN_FLIGHT": 0,
 			"FAILED":    0,
 		}
 
-		rows, err := pool.Query(qCtx, lagQuery)
+		lagCtx, lagCancel := context.WithTimeout(ctx, 2*time.Second)
+		rows, err := pool.Query(lagCtx, lagQuery)
 		if err != nil {
+			lagCancel()
 			if ctx.Err() == nil && logger != nil {
 				logger.Debug("outbox lag query failed", "error", err)
 			}
 			return
 		}
+		scanFailed := false
 		for rows.Next() {
 			var (
 				status string
 				cnt    int64
 			)
-			if scanErr := rows.Scan(&status, &cnt); scanErr == nil {
-				counts[status] = float64(cnt)
+			if scanErr := rows.Scan(&status, &cnt); scanErr != nil {
+				scanFailed = true
+				if ctx.Err() == nil && logger != nil {
+					logger.Debug("outbox lag row scan failed", "error", scanErr)
+				}
+				break
 			}
+			counts[status] = float64(cnt)
 		}
+		rowsErr := rows.Err()
 		rows.Close()
+		lagCancel()
+		if rowsErr != nil || scanFailed {
+			if rowsErr != nil && ctx.Err() == nil && logger != nil {
+				logger.Debug("outbox lag rows iteration failed", "error", rowsErr)
+			}
+			return
+		}
 
 		for status, val := range counts {
 			m.OutboxLagEvents.WithLabelValues(status).Set(val)
 		}
 
+		ageCtx, ageCancel := context.WithTimeout(ctx, 2*time.Second)
 		var oldestAge float64
-		if err := pool.QueryRow(qCtx, ageQuery).Scan(&oldestAge); err == nil {
-			if oldestAge < 0 {
-				oldestAge = 0
+		err = pool.QueryRow(ageCtx, ageQuery).Scan(&oldestAge)
+		ageCancel()
+		if err != nil {
+			if ctx.Err() == nil && logger != nil {
+				logger.Debug("outbox oldest pending age query failed", "error", err)
 			}
-			m.OutboxOldestPendingAgeSecond.Set(oldestAge)
+			return
 		}
+		if oldestAge < 0 {
+			oldestAge = 0
+		}
+		m.OutboxOldestPendingAgeSecond.Set(oldestAge)
 	}
 
 	collect()

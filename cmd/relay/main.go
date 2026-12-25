@@ -33,8 +33,9 @@ func main() {
 		maxRetries     = flag.Int("max-retries", envIntOr("RELAY_MAX_RETRIES", relay.DefaultMaxRetries), "Max publish attempts before marking FAILED")
 		baseBackoff    = flag.Duration("base-backoff", envDurationOr("RELAY_BASE_BACKOFF", relay.DefaultBaseBackoff), "Exponential retry base backoff")
 		maxBackoff     = flag.Duration("max-backoff", envDurationOr("RELAY_MAX_BACKOFF", relay.DefaultMaxBackoff), "Exponential retry max backoff cap")
-		retentionTime  = flag.Duration("retention", envDurationOr("RETENTION_TIME", relay.DefaultRetentionTime), "Retention duration for PUBLISHED rows before compaction")
-		metricsAddr    = flag.String("metrics-addr", envOr("METRICS_ADDR", ":9091"), "HTTP address exposing /metrics and /healthz (empty disables)")
+		retentionTime   = flag.Duration("retention", envDurationOr("RETENTION_TIME", relay.DefaultRetentionTime), "Retention duration for PUBLISHED rows before compaction")
+		autoCreateTopic = flag.Bool("auto-create-topic", envOr("KAFKA_AUTO_CREATE_TOPIC", "false") == "true", "Allow Kafka writer to auto-create missing topics")
+		metricsAddr     = flag.String("metrics-addr", envOr("METRICS_ADDR", ":9091"), "HTTP address exposing /metrics and /healthz (empty disables)")
 	)
 	flag.Parse()
 
@@ -82,6 +83,7 @@ func main() {
 		relay.WithMaxRetries(*maxRetries),
 		relay.WithBackoff(*baseBackoff, *maxBackoff),
 		relay.WithRetention(*retentionTime, relay.DefaultCleanInterval, relay.DefaultCleanBatchSize),
+		relay.WithAllowAutoTopicCreation(*autoCreateTopic),
 		relay.WithLogger(logger),
 		relay.WithObserver(telemetry.NewRelayObserver(metrics)),
 	)

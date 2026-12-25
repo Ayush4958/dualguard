@@ -117,7 +117,11 @@ go get github.com/Ayush4958/dualguard@v0.1.0
 ```
 
 > **Required setup notes for external callers:**
-> - **Database schemas:** Apply the SQL migrations from `pkg/outbox/migrations/*.sql` (producer DB) and `pkg/consumer/migrations/*.sql` (consumer DB) before starting your service. (Embedded Go migration helpers are not included yet.)
+> - **Database schemas:** Apply all SQL migrations from `pkg/outbox/migrations/*.sql` (including `000003_add_claim_token_and_indexes.up.sql` on existing DBs) and `pkg/consumer/migrations/*.sql` before starting your service. (Embedded Go migration helpers are not included yet.)
+> - **Topic creation (production default):** `pkg/relay` disables Kafka auto-topic creation by default (`AllowAutoTopicCreation: false`) so misspelled topic names fail loudly instead of silently creating under-replicated topics. Pre-create your topics, or explicitly opt in with `relay.WithAllowAutoTopicCreation(true)` / `--auto-create-topic=true` in local dev.
+> - **Per-aggregate ordering:** Default multi-worker polling (`WorkerCount=4`) provides **best-effort** ordering per aggregate for higher throughput. Enable `relay.WithStrictAggregateOrdering(true)` when strict causal ordering per `(aggregate_type, aggregate_id)` matters more than single-aggregate burst throughput.
+> - **Wire payload format (`json.RawMessage`):** `event.Envelope.Payload` uses `json.RawMessage` (not raw binary `[]byte`) so Kafka messages remain clean, human-readable JSON (e.g., `"payload":{"order_id":"123"}`) instead of base64 text. `Validate()` rejects non-JSON payloads; non-JSON binary codecs (Protobuf, Avro) must wrap bytes in valid JSON or use a custom envelope + `BYTEA` schema + custom `Serializer`.
+> - **Strict config & error defaults:** `outbox.NewWriter`, `relay.New`, `consumer.New` (returning `(*Consumer, error)`), and `consumer.Register` all fail fast and return errors on invalid inputs (`""`, `0`, `-1`, `nil` handler/pool) instead of silently ignoring options or panicking. If a message exhausts consumer retries and no `DeadLetterHandler` is set, `consumer.Start` stops loudly so events are never silently dropped.
 > - **W3C trace propagation:** `pkg/outbox`, `pkg/relay`, and `pkg/consumer` use the global OpenTelemetry propagator (`internal/telemetry` is private). To enable trace propagation across Postgres and Kafka, configure it once at startup:
 >   ```go
 >   import (
@@ -149,7 +153,10 @@ import (
 )
 
 func placeOrder(ctx context.Context, pool *pgxpool.Pool, orderID string, amount float64) error {
-	writer := outbox.NewWriter(pool)
+	writer, err := outbox.NewWriter(pool)
+	if err != nil {
+		return err
+	}
 
 	payload, err := json.Marshal(map[string]any{
 		"order_id": orderID,
@@ -201,7 +208,7 @@ if err != nil {
 	return err
 }
 
-c.Register("OrderPlaced", func(ctx context.Context, tx pgx.Tx, evt event.Envelope) error {
+if err := c.Register("OrderPlaced", func(ctx context.Context, tx pgx.Tx, evt event.Envelope) error {
 	// Simplified example: match columns to your own shipments schema.
 	// Executed inside the same transaction that claims evt.ID in idempotency_keys.
 	_, err := tx.Exec(ctx,
@@ -209,7 +216,9 @@ c.Register("OrderPlaced", func(ctx context.Context, tx pgx.Tx, evt event.Envelop
 		evt.AggregateID,
 	)
 	return err
-})
+}); err != nil {
+	return err
+}
 
 return c.Start(ctx)
 ```

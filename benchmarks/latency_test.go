@@ -34,7 +34,10 @@ func BenchmarkEndToEndLatency_P99(b *testing.B) {
 	resetOutboxAndConsumerTables(b, ctx)
 
 	silentLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	writer := outbox.NewWriter(benchPool)
+	writer, err := outbox.NewWriter(benchPool)
+	if err != nil {
+		b.Fatalf("outbox.NewWriter: %v", err)
+	}
 
 	r, err := relay.New(
 		benchPool,
@@ -62,12 +65,14 @@ func BenchmarkEndToEndLatency_P99(b *testing.B) {
 	}
 
 	var waiters sync.Map
-	c.Register("OrderPlaced", func(_ context.Context, _ pgx.Tx, evt event.Envelope) error {
+	if err := c.Register("OrderPlaced", func(_ context.Context, _ pgx.Tx, evt event.Envelope) error {
 		if chVal, ok := waiters.LoadAndDelete(evt.ID.String()); ok {
 			close(chVal.(chan struct{}))
 		}
 		return nil
-	})
+	}); err != nil {
+		b.Fatalf("consumer.Register: %v", err)
+	}
 
 	runCtx, cancelRun := context.WithCancel(ctx)
 	relayErrCh := make(chan error, 1)

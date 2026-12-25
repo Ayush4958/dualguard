@@ -69,7 +69,11 @@ func main() {
 		os.Exit(1)
 	}
 
-	writer := outbox.NewWriter(pool)
+	writer, err := outbox.NewWriter(pool)
+	if err != nil {
+		logger.Error("failed to initialize outbox writer", "error", err)
+		os.Exit(1)
+	}
 	handler := NewOrderHandler(pool, writer, logger)
 	handler.SetMetrics(metrics)
 

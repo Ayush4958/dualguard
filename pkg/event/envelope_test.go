@@ -128,6 +128,9 @@ func TestEnvelope_JSONRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal envelope failed: %v", err)
 	}
+	if !strings.Contains(string(data), `"payload":{"amount":99.50}`) {
+		t.Fatalf("expected raw human-readable JSON payload (no base64), got: %s", string(data))
+	}
 
 	var decoded event.Envelope
 	if err := serializer.Unmarshal(data, &decoded); err != nil {
@@ -198,6 +201,50 @@ func TestValidate_RejectsEmptyFields(t *testing.T) {
 				EventType:     "Created",
 			},
 			wantErr: "payload is empty",
+		},
+		{
+			name: "whitespace aggregate_type",
+			env: event.Envelope{
+				ID:            uuid.Must(uuid.NewV7()),
+				AggregateType: "   ",
+				AggregateID:   "o-1",
+				EventType:     "Created",
+				Payload:       []byte(`{}`),
+			},
+			wantErr: "aggregate_type is empty",
+		},
+		{
+			name: "whitespace aggregate_id",
+			env: event.Envelope{
+				ID:            uuid.Must(uuid.NewV7()),
+				AggregateType: "Order",
+				AggregateID:   "\t ",
+				EventType:     "Created",
+				Payload:       []byte(`{}`),
+			},
+			wantErr: "aggregate_id is empty",
+		},
+		{
+			name: "whitespace event_type",
+			env: event.Envelope{
+				ID:            uuid.Must(uuid.NewV7()),
+				AggregateType: "Order",
+				AggregateID:   "o-1",
+				EventType:     " \n ",
+				Payload:       []byte(`{}`),
+			},
+			wantErr: "event_type is empty",
+		},
+		{
+			name: "invalid json payload",
+			env: event.Envelope{
+				ID:            uuid.Must(uuid.NewV7()),
+				AggregateType: "Order",
+				AggregateID:   "o-1",
+				EventType:     "Created",
+				Payload:       []byte(`not-json`),
+			},
+			wantErr: "payload must be valid JSON",
 		},
 	}
 

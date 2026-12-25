@@ -56,8 +56,10 @@ func NewCleaner(pool *pgxpool.Pool, cfg Config) (Cleaner, error) {
 			SELECT id
 			FROM %s
 			WHERE status = 'PUBLISHED'
-			  AND published_at < NOW() - ($1::bigint * INTERVAL '1 millisecond')
+			  AND published_at < NOW() - ($1::bigint * INTERVAL '1 microsecond')
+			ORDER BY published_at ASC
 			LIMIT $2
+			FOR UPDATE SKIP LOCKED
 		)
 		DELETE FROM %s AS o
 		USING expired
@@ -80,7 +82,7 @@ func (c *pgxCleaner) CleanOnce(ctx context.Context) (int64, error) {
 	queryCtx, cancel := context.WithTimeout(ctx, c.queryTimeout)
 	defer cancel()
 
-	tag, err := c.pool.Exec(queryCtx, c.deleteQuery, c.retention.Milliseconds(), c.batchSize)
+	tag, err := c.pool.Exec(queryCtx, c.deleteQuery, intervalMicros(c.retention), c.batchSize)
 	if err != nil {
 		return 0, fmt.Errorf("relay: compact published rows: %w", err)
 	}
@@ -115,6 +117,9 @@ func (c *pgxCleaner) Run(ctx context.Context) error {
 				}
 				if deleted < int64(c.batchSize) {
 					break
+				}
+				if !sleepWithContext(ctx, 10*time.Millisecond) {
+					return nil
 				}
 			}
 		}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/segmentio/kafka-go"
 
 	"github.com/Ayush4958/dualguard/pkg/event"
 )
@@ -35,23 +36,27 @@ type TopicResolver func(evt event.Envelope) string
 
 // Config controls polling, Kafka publishing, retry backoff, and compaction.
 type Config struct {
-	TableName      string
-	DefaultTopic   string
-	TopicResolver  TopicResolver
-	BatchSize      int
-	WorkerCount    int
-	PollInterval   time.Duration
-	QueryTimeout   time.Duration
-	PublishTimeout time.Duration
-	ClaimTimeout   time.Duration
-	MaxRetries     int
-	BaseBackoff    time.Duration
-	MaxBackoff     time.Duration
-	RetentionTime  time.Duration
-	CleanInterval  time.Duration
-	CleanBatchSize int
-	Logger         *slog.Logger
-	Observer       Observer
+	TableName               string
+	DefaultTopic            string
+	TopicResolver           TopicResolver
+	BatchSize               int
+	WorkerCount             int
+	PollInterval            time.Duration
+	QueryTimeout            time.Duration
+	PublishTimeout          time.Duration
+	ClaimTimeout            time.Duration
+	MaxRetries              int
+	BaseBackoff             time.Duration
+	MaxBackoff              time.Duration
+	RetentionTime           time.Duration
+	CleanInterval           time.Duration
+	CleanBatchSize          int
+	StrictAggregateOrdering bool
+	AllowAutoTopicCreation  bool
+	Transport               kafka.RoundTripper
+	Serializer              event.Serializer
+	Logger                  *slog.Logger
+	Observer                Observer
 }
 
 // DefaultConfig returns production-safe defaults for the relay engine.
@@ -127,7 +132,21 @@ func (c *Config) Validate() error {
 	if c.Logger == nil {
 		c.Logger = slog.Default()
 	}
+	if c.Serializer == nil {
+		c.Serializer = event.JSONSerializer{}
+	}
 	return nil
+}
+
+func intervalMicros(d time.Duration) int64 {
+	if d <= 0 {
+		return 0
+	}
+	us := d.Microseconds()
+	if us == 0 {
+		return 1
+	}
+	return us
 }
 
 func sanitizeTableName(tableName string) (string, error) {
@@ -150,29 +169,26 @@ func sanitizeTableName(tableName string) (string, error) {
 type Option func(*Config)
 
 // WithTableName overrides the outbox table name.
+// Empty or invalid values are stored so Validate fails.
 func WithTableName(name string) Option {
 	return func(c *Config) {
-		if name != "" {
-			c.TableName = name
-		}
+		c.TableName = name
 	}
 }
 
 // WithDefaultTopic sets the target Kafka topic when no TopicResolver is provided.
+// Empty values are stored so Validate fails unless TopicResolver is set.
 func WithDefaultTopic(topic string) Option {
 	return func(c *Config) {
-		if topic != "" {
-			c.DefaultTopic = topic
-		}
+		c.DefaultTopic = topic
 	}
 }
 
 // WithTopicResolver supplies a custom per-event Kafka topic mapping function.
+// Passing nil clears any previously configured resolver and falls back to DefaultTopic.
 func WithTopicResolver(fn TopicResolver) Option {
 	return func(c *Config) {
-		if fn != nil {
-			c.TopicResolver = fn
-		}
+		c.TopicResolver = fn
 	}
 }
 
@@ -234,21 +250,52 @@ func WithBackoff(base, max time.Duration) Option {
 }
 
 // WithRetention sets how long PUBLISHED rows are retained before compaction.
+// Non-positive values are stored so Validate fails.
 func WithRetention(retention, cleanInterval time.Duration, batchSize int) Option {
 	return func(c *Config) {
 		c.RetentionTime = retention
 		c.CleanInterval = cleanInterval
-		if batchSize > 0 {
-			c.CleanBatchSize = batchSize
-		}
+		c.CleanBatchSize = batchSize
 	}
 }
 
-// WithLogger injects a structured logger.
+// WithStrictAggregateOrdering blocks claiming newer rows for an (aggregate_type,
+// aggregate_id) while any earlier row for that aggregate is PENDING (including
+// retry backoff) or IN_FLIGHT. Guarantees strict per-aggregate ordering across
+// multiple workers and transient retries at the cost of head-of-line blocking.
+func WithStrictAggregateOrdering(enabled bool) Option {
+	return func(c *Config) {
+		c.StrictAggregateOrdering = enabled
+	}
+}
+
+// WithAllowAutoTopicCreation controls whether kafka.Writer permits broker
+// auto-topic creation. Defaults to false for production safety.
+func WithAllowAutoTopicCreation(allow bool) Option {
+	return func(c *Config) {
+		c.AllowAutoTopicCreation = allow
+	}
+}
+
+// WithKafkaTransport injects a custom kafka.RoundTripper (e.g. *kafka.Transport
+// configured with TLS and SASL credentials).
+func WithKafkaTransport(t kafka.RoundTripper) Option {
+	return func(c *Config) {
+		c.Transport = t
+	}
+}
+
+// WithSerializer injects a custom event.Serializer for encoding outgoing envelopes.
+// Passing nil uses event.JSONSerializer{}.
+func WithSerializer(s event.Serializer) Option {
+	return func(c *Config) {
+		c.Serializer = s
+	}
+}
+
+// WithLogger injects a structured logger. Passing nil uses slog.Default().
 func WithLogger(logger *slog.Logger) Option {
 	return func(c *Config) {
-		if logger != nil {
-			c.Logger = logger
-		}
+		c.Logger = logger
 	}
 }

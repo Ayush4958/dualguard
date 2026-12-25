@@ -19,11 +19,10 @@ func (noopObserver) OnEventFailed(string)                   {}
 func (noopObserver) OnStaleReclaim(int64)                   {}
 
 // WithObserver registers a lifecycle observer for relay metrics and monitoring.
+// Passing nil disables observer callbacks (reverts to a no-op observer).
 func WithObserver(obs Observer) Option {
 	return func(c *Config) {
-		if obs != nil {
-			c.Observer = obs
-		}
+		c.Observer = obs
 	}
 }
 

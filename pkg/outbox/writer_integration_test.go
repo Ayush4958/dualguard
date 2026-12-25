@@ -129,10 +129,19 @@ func mustQueryInt(t *testing.T, pool *pgxpool.Pool, query string, args ...any) i
 	return count
 }
 
+func mustNewWriter(t *testing.T, pool *pgxpool.Pool, opts ...outbox.Option) outbox.Writer {
+	t.Helper()
+	w, err := outbox.NewWriter(pool, opts...)
+	if err != nil {
+		t.Fatalf("outbox.NewWriter: %v", err)
+	}
+	return w
+}
+
 func TestAtomicCommit(t *testing.T) {
 	pool := requirePostgres(t)
 	ctx := context.Background()
-	writer := outbox.NewWriter(pool)
+	writer := mustNewWriter(t, pool)
 
 	orderID := "ord-001"
 	payload := []byte(fmt.Sprintf(`{"order_id":"%s","amount":149.99}`, orderID))
@@ -180,7 +189,7 @@ func TestAtomicCommit(t *testing.T) {
 func TestAtomicRollback(t *testing.T) {
 	pool := requirePostgres(t)
 	ctx := context.Background()
-	writer := outbox.NewWriter(pool)
+	writer := mustNewWriter(t, pool)
 
 	orderID := "ord-rollback"
 	env := event.New("Order", orderID, "OrderPlaced", []byte(`{"order_id":"ord-rollback"}`))
@@ -212,7 +221,7 @@ func TestAtomicRollback(t *testing.T) {
 func TestWithTransaction_PanicTriggersRollback(t *testing.T) {
 	pool := requirePostgres(t)
 	ctx := context.Background()
-	writer := outbox.NewWriter(pool)
+	writer := mustNewWriter(t, pool)
 
 	env := event.New("Order", "ord-panic", "OrderPlaced", []byte(`{"id":"ord-panic"}`))
 
@@ -238,7 +247,7 @@ func TestWithTransaction_PanicTriggersRollback(t *testing.T) {
 func TestWithTransaction_CancelledContextRollback(t *testing.T) {
 	pool := requirePostgres(t)
 	baseCtx := context.Background()
-	writer := outbox.NewWriter(pool)
+	writer := mustNewWriter(t, pool)
 
 	txCtx, cancel := context.WithCancel(baseCtx)
 	env := event.New("Order", "ord-cancel", "OrderPlaced", []byte(`{"id":"ord-cancel"}`))
@@ -261,7 +270,7 @@ func TestWithTransaction_CancelledContextRollback(t *testing.T) {
 
 func TestWithTransaction_NilCallback(t *testing.T) {
 	pool := requirePostgres(t)
-	writer := outbox.NewWriter(pool)
+	writer := mustNewWriter(t, pool)
 
 	err := writer.WithTransaction(context.Background(), nil)
 	if err == nil {
@@ -272,7 +281,7 @@ func TestWithTransaction_NilCallback(t *testing.T) {
 func TestEnqueueValidation(t *testing.T) {
 	pool := requirePostgres(t)
 	ctx := context.Background()
-	writer := outbox.NewWriter(pool)
+	writer := mustNewWriter(t, pool)
 
 	invalidEnv := event.Envelope{
 		Payload: []byte(`{"data":"test"}`),
@@ -293,7 +302,7 @@ func TestEnqueueValidation(t *testing.T) {
 func TestMultipleEnqueuesInSingleTransaction(t *testing.T) {
 	pool := requirePostgres(t)
 	ctx := context.Background()
-	writer := outbox.NewWriter(pool)
+	writer := mustNewWriter(t, pool)
 
 	events := []event.Envelope{
 		event.New("Order", "ord-m1", "OrderPlaced", []byte(`{"id":"m1"}`)),
@@ -321,7 +330,7 @@ func TestMultipleEnqueuesInSingleTransaction(t *testing.T) {
 func TestMultipleEnqueues_RollbackAll(t *testing.T) {
 	pool := requirePostgres(t)
 	ctx := context.Background()
-	writer := outbox.NewWriter(pool)
+	writer := mustNewWriter(t, pool)
 
 	events := []event.Envelope{
 		event.New("Order", "ord-r1", "OrderPlaced", []byte(`{"id":"r1"}`)),
@@ -349,7 +358,7 @@ func TestMultipleEnqueues_RollbackAll(t *testing.T) {
 func TestEnvelopeFieldPersistence(t *testing.T) {
 	pool := requirePostgres(t)
 	ctx := context.Background()
-	writer := outbox.NewWriter(pool)
+	writer := mustNewWriter(t, pool)
 
 	payload := []byte(`{"order_id":"persist-test","amount":250.00,"items":["a","b"]}`)
 	env := event.New("Order", "ord-persist", "OrderPlaced", payload)
@@ -428,7 +437,7 @@ func TestEnvelopeFieldPersistence(t *testing.T) {
 func TestEnqueue_NilHeadersAndZeroTimestamp(t *testing.T) {
 	pool := requirePostgres(t)
 	ctx := context.Background()
-	writer := outbox.NewWriter(pool)
+	writer := mustNewWriter(t, pool)
 
 	manualEnv := event.New("Order", "ord-manual", "OrderPlaced", []byte(`{"manual":true}`))
 	manualEnv.Headers = nil
@@ -480,7 +489,7 @@ func TestWithTableName_CustomTable(t *testing.T) {
 		t.Fatalf("failed to create custom table: %v", err)
 	}
 
-	writer := outbox.NewWriter(pool, outbox.WithTableName("public.custom_outbox_events"))
+	writer := mustNewWriter(t, pool, outbox.WithTableName("public.custom_outbox_events"))
 	env := event.New("Order", "ord-custom", "OrderPlaced", []byte(`{"custom":true}`))
 
 	if err := writer.WithTransaction(ctx, func(tx pgx.Tx) error {

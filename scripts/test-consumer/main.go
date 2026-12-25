@@ -73,12 +73,14 @@ func main() {
 		log.Fatalf("create idempotent consumer: %v", err)
 	}
 
-	c.Register("OrderPlaced", func(ctx context.Context, tx pgx.Tx, evt event.Envelope) error {
+	if err := c.Register("OrderPlaced", func(ctx context.Context, tx pgx.Tx, evt event.Envelope) error {
 		_, err := tx.Exec(ctx, `
 			INSERT INTO processed_orders (event_id, order_id) VALUES ($1, $2)
 		`, evt.ID, evt.AggregateID)
 		return err
-	})
+	}); err != nil {
+		log.Fatalf("register handler: %v", err)
+	}
 
 	logger.Info("starting DualGuard test consumer",
 		"brokers", brokerList,

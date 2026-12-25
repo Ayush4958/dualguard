@@ -2,13 +2,14 @@ package event
 
 import "encoding/json"
 
-// Serializer defines a payload serialization contract.
-// Callers use this to marshal domain types into the Envelope's []byte Payload
-// and to unmarshal consumed payloads back into domain types.
+// Serializer defines a wire serialization contract for event envelopes.
 //
-// The interface is intentionally minimal to allow drop-in replacement with
-// higher-performance codecs (Protobuf, Avro, easyjson) without changing the
-// library's core code paths.
+// By default, DualGuard uses JSONSerializer together with a PostgreSQL JSONB
+// payload column and Envelope.Payload as json.RawMessage so Kafka messages stay
+// human-readable JSON (no base64 encoding). Using non-JSON binary codecs
+// (Protobuf, Avro) requires wrapping bytes into valid JSON or migrating to a
+// BYTEA column with a custom wire envelope and Serializer on both pkg/relay and
+// pkg/consumer.
 type Serializer interface {
 	Marshal(v any) ([]byte, error)
 	Unmarshal(data []byte, v any) error

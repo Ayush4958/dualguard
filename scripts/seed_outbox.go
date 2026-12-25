@@ -35,7 +35,10 @@ func main() {
 	}
 	defer pool.Close()
 
-	writer := outbox.NewWriter(pool)
+	writer, err := outbox.NewWriter(pool)
+	if err != nil {
+		log.Fatalf("init outbox writer: %v", err)
+	}
 
 	for i := 1; i <= *count; i++ {
 		aggNum := ((i - 1) % *aggregates) + 1

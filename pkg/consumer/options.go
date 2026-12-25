@@ -11,6 +11,9 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/segmentio/kafka-go"
+
+	"github.com/Ayush4958/dualguard/pkg/event"
 )
 
 const (
@@ -25,8 +28,8 @@ const (
 	DefaultRetryBackoff   = 250 * time.Millisecond
 )
 
-// Config controls deduplication storage, TTL pruning, Kafka commit timeouts,
-// retry behavior, and unknown/malformed message handling.
+// Config controls deduplication storage, TTL pruning, Kafka connection/offsets,
+// commit timeouts, retry behavior, and unknown/malformed message handling.
 type Config struct {
 	TableName           string
 	DedupWindow         time.Duration
@@ -39,6 +42,9 @@ type Config struct {
 	RetryBackoff        time.Duration
 	IgnoreUnknownEvents bool
 	DeadLetterHandler   DeadLetterHandler
+	StartOffset         int64
+	Dialer              *kafka.Dialer
+	Serializer          event.Serializer
 	Logger              *slog.Logger
 	Observer            Observer
 }
@@ -55,6 +61,7 @@ func DefaultConfig() Config {
 		HandlerTimeout: DefaultHandlerTimeout,
 		MaxRetries:     DefaultMaxRetries,
 		RetryBackoff:   DefaultRetryBackoff,
+		StartOffset:    kafka.FirstOffset,
 		Logger:         slog.Default(),
 	}
 }
@@ -88,6 +95,12 @@ func (c *Config) Validate() error {
 	if c.RetryBackoff < 0 {
 		return fmt.Errorf("consumer: retry backoff must be non-negative")
 	}
+	if c.StartOffset != kafka.FirstOffset && c.StartOffset != kafka.LastOffset {
+		return fmt.Errorf("consumer: invalid start offset %d (expected kafka.FirstOffset or kafka.LastOffset)", c.StartOffset)
+	}
+	if c.Serializer == nil {
+		c.Serializer = event.JSONSerializer{}
+	}
 	if c.Logger == nil {
 		c.Logger = slog.Default()
 	}
@@ -117,11 +130,10 @@ func sanitizeTableName(tableName string) (string, error) {
 type Option func(*Config)
 
 // WithTableName overrides the deduplication table name.
+// Empty or invalid values are stored so Validate fails.
 func WithTableName(name string) Option {
 	return func(c *Config) {
-		if name != "" {
-			c.TableName = name
-		}
+		c.TableName = name
 	}
 }
 
@@ -133,31 +145,25 @@ func WithDedupWindow(d time.Duration) Option {
 }
 
 // WithCleanSchedule configures how often expired keys are pruned and the max batch size per run.
+// Non-positive values are stored so Validate fails.
 func WithCleanSchedule(interval time.Duration, batchSize int) Option {
 	return func(c *Config) {
 		c.CleanInterval = interval
-		if batchSize > 0 {
-			c.CleanBatchSize = batchSize
-		}
+		c.CleanBatchSize = batchSize
 	}
 }
 
 // WithTimeouts configures SQL query, Kafka commit, and business handler timeouts.
+// Non-positive values are stored so Validate fails.
 func WithTimeouts(query, commit, handler time.Duration) Option {
 	return func(c *Config) {
-		if query > 0 {
-			c.QueryTimeout = query
-		}
-		if commit > 0 {
-			c.CommitTimeout = commit
-		}
-		if handler > 0 {
-			c.HandlerTimeout = handler
-		}
+		c.QueryTimeout = query
+		c.CommitTimeout = commit
+		c.HandlerTimeout = handler
 	}
 }
 
-// WithRetry configures transient handler retry attempts and backoff delay.
+// WithRetry configures transient handler retry attempts and initial exponential backoff delay.
 func WithRetry(maxRetries int, backoff time.Duration) Option {
 	return func(c *Config) {
 		c.MaxRetries = maxRetries
@@ -179,11 +185,31 @@ func WithDeadLetterHandler(fn DeadLetterHandler) Option {
 	}
 }
 
-// WithLogger injects a structured logger.
+// WithStartOffset sets the initial offset for new consumer groups (kafka.FirstOffset or kafka.LastOffset).
+func WithStartOffset(offset int64) Option {
+	return func(c *Config) {
+		c.StartOffset = offset
+	}
+}
+
+// WithKafkaDialer injects a custom *kafka.Dialer (e.g. configured with TLS and SASLMechanism).
+func WithKafkaDialer(d *kafka.Dialer) Option {
+	return func(c *Config) {
+		c.Dialer = d
+	}
+}
+
+// WithSerializer injects a custom event.Serializer for decoding incoming envelopes.
+// Passing nil uses event.JSONSerializer{}.
+func WithSerializer(s event.Serializer) Option {
+	return func(c *Config) {
+		c.Serializer = s
+	}
+}
+
+// WithLogger injects a structured logger. Passing nil uses slog.Default().
 func WithLogger(logger *slog.Logger) Option {
 	return func(c *Config) {
-		if logger != nil {
-			c.Logger = logger
-		}
+		c.Logger = logger
 	}
 }

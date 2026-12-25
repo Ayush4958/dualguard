@@ -4,7 +4,9 @@
 package event
 
 import (
+	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -16,10 +18,13 @@ import (
 //   - ID uses UUIDv7 (RFC 9562): the first 48 bits encode a millisecond-precision
 //     Unix timestamp, making primary key index inserts append-only and naturally
 //     chronologically sorted. This eliminates B-tree page splits under high write loads.
-//   - Payload is []byte, not interface{}. Callers serialize their domain types before
-//     constructing the envelope. This avoids runtime reflection inside the library,
-//     keeps the wire format explicit, and allows callers to use any codec (JSON,
-//     Protobuf, Avro) without library changes.
+//   - Payload is json.RawMessage (underlying type []byte), not interface{}.
+//     Using json.RawMessage keeps the Kafka wire format human-readable JSON
+//     (for example, "payload":{"order_id":"123"} instead of base64 text) and
+//     avoids ~33% base64 bloat. Because Validate enforces json.Valid(Payload),
+//     non-JSON binary codecs (Protobuf, Avro) cannot be embedded raw inside the
+//     default JSON envelope—they require base64/string wrapping or a custom
+//     envelope + BYTEA outbox migration + custom Serializer.
 //   - Headers carry trace context (W3C traceparent) and arbitrary metadata. They are
 //     propagated through the outbox table into Kafka record headers.
 type Envelope struct {
@@ -27,20 +32,21 @@ type Envelope struct {
 	AggregateType string            `json:"aggregate_type"`
 	AggregateID   string            `json:"aggregate_id"`
 	EventType     string            `json:"event_type"`
-	Payload       []byte            `json:"payload"`
+	Payload       json.RawMessage   `json:"payload"`
 	Headers       map[string]string `json:"headers"`
 	CreatedAt     time.Time         `json:"created_at"`
 }
 
 // New constructs an Envelope with a freshly generated UUIDv7 and the current
-// UTC timestamp. The payload must be pre-serialized by the caller.
+// UTC timestamp. The payload must be pre-serialized by the caller. Panics only
+// if the OS cryptographic random source fails during UUIDv7 generation.
 func New(aggregateType, aggregateID, eventType string, payload []byte) Envelope {
 	return Envelope{
 		ID:            uuid.Must(uuid.NewV7()),
 		AggregateType: aggregateType,
 		AggregateID:   aggregateID,
 		EventType:     eventType,
-		Payload:       payload,
+		Payload:       json.RawMessage(payload),
 		Headers:       make(map[string]string),
 		CreatedAt:     time.Now().UTC(),
 	}
@@ -64,17 +70,20 @@ func (e Envelope) Validate() error {
 	if e.ID == uuid.Nil {
 		return fmt.Errorf("event: envelope ID is nil")
 	}
-	if e.AggregateType == "" {
+	if strings.TrimSpace(e.AggregateType) == "" {
 		return fmt.Errorf("event: aggregate_type is empty")
 	}
-	if e.AggregateID == "" {
+	if strings.TrimSpace(e.AggregateID) == "" {
 		return fmt.Errorf("event: aggregate_id is empty")
 	}
-	if e.EventType == "" {
+	if strings.TrimSpace(e.EventType) == "" {
 		return fmt.Errorf("event: event_type is empty")
 	}
 	if len(e.Payload) == 0 {
 		return fmt.Errorf("event: payload is empty")
+	}
+	if !json.Valid(e.Payload) {
+		return fmt.Errorf("event: payload must be valid JSON")
 	}
 	return nil
 }

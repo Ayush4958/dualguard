@@ -38,6 +38,27 @@ func TestConfigAndOptions_Validation(t *testing.T) {
 		t.Fatalf("expected valid custom config, got: %v", err)
 	}
 
+	// Invalid option overrides must be rejected by Validate instead of silently ignored.
+	for _, tc := range []struct {
+		name string
+		opt  Option
+	}{
+		{"empty table opt", WithTableName("")},
+		{"zero clean batch opt", WithCleanSchedule(time.Minute, 0)},
+		{"zero query timeout opt", WithTimeouts(0, time.Second, time.Second)},
+		{"zero commit timeout opt", WithTimeouts(time.Second, 0, time.Second)},
+		{"zero handler timeout opt", WithTimeouts(time.Second, time.Second, 0)},
+		{"invalid start offset", WithStartOffset(42)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := DefaultConfig()
+			tc.opt(&c)
+			if err := c.Validate(); err == nil {
+				t.Fatalf("expected validation error for %s", tc.name)
+			}
+		})
+	}
+
 	invalidCases := []struct {
 		name string
 		edit func(*Config)
@@ -127,11 +148,12 @@ func (r *fakeTxRunner) Begin(_ context.Context) (pgx.Tx, error) {
 }
 
 type fakeReader struct {
-	mu        sync.Mutex
-	msgs      []kafka.Message
-	committed []kafka.Message
-	commitErr error
-	closed    bool
+	mu           sync.Mutex
+	msgs         []kafka.Message
+	committed    []kafka.Message
+	commitErr    error
+	onCommitHook func()
+	closed       bool
 }
 
 func (r *fakeReader) FetchMessage(ctx context.Context) (kafka.Message, error) {
@@ -148,6 +170,9 @@ func (r *fakeReader) FetchMessage(ctx context.Context) (kafka.Message, error) {
 }
 
 func (r *fakeReader) CommitMessages(_ context.Context, msgs ...kafka.Message) error {
+	if r.onCommitHook != nil {
+		r.onCommitHook()
+	}
 	if r.commitErr != nil {
 		return r.commitErr
 	}
@@ -244,13 +269,15 @@ func TestProcessMessage_FirstDeliveryAndDuplicate(t *testing.T) {
 	}
 
 	var executions int
-	c.Register("OrderPlaced", func(_ context.Context, tx pgx.Tx, evt event.Envelope) error {
+	if err := c.Register("OrderPlaced", func(_ context.Context, tx pgx.Tx, evt event.Envelope) error {
 		if tx == nil {
 			t.Fatal("expected non-nil tx passed to handler")
 		}
 		executions++
 		return nil
-	})
+	}); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
 
 	env := event.New("Order", "ord-1", "OrderPlaced", []byte(`{"id":"ord-1"}`))
 	msg1 := marshalEnvelopeMsg(t, env, 1)
@@ -297,10 +324,12 @@ func TestProcessMessage_HandlerFailureRollsBackAndSkipsOffsetCommit(t *testing.T
 
 	handlerErr := errors.New("db constraint failure")
 	var attempts int
-	c.Register("OrderPlaced", func(_ context.Context, _ pgx.Tx, _ event.Envelope) error {
+	if err := c.Register("OrderPlaced", func(_ context.Context, _ pgx.Tx, _ event.Envelope) error {
 		attempts++
 		return handlerErr
-	})
+	}); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
 
 	env := event.New("Order", "ord-fail", "OrderPlaced", []byte(`{"id":"ord-fail"}`))
 	msg := marshalEnvelopeMsg(t, env, 10)
@@ -332,7 +361,9 @@ func TestProcessMessage_UnknownEventAndPoisonPill(t *testing.T) {
 		cfg.IgnoreUnknownEvents = true
 
 		c, _ := newWithDeps(runner, reader, store, "grp", cfg)
-		c.Register("OrderPlaced", func(_ context.Context, _ pgx.Tx, _ event.Envelope) error { return nil })
+		if err := c.Register("OrderPlaced", func(_ context.Context, _ pgx.Tx, _ event.Envelope) error { return nil }); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
 
 		msg := marshalEnvelopeMsg(t, event.New("Order", "o-1", "OrderCancelled", []byte(`{}`)), 1)
 		if err := c.processMessage(context.Background(), msg); err != nil {
@@ -360,7 +391,9 @@ func TestProcessMessage_UnknownEventAndPoisonPill(t *testing.T) {
 		}
 
 		c, _ := newWithDeps(runner, reader, store, "grp", cfg)
-		c.Register("OrderPlaced", func(_ context.Context, _ pgx.Tx, _ event.Envelope) error { return nil })
+		if err := c.Register("OrderPlaced", func(_ context.Context, _ pgx.Tx, _ event.Envelope) error { return nil }); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
 
 		poison := kafka.Message{Topic: "order-events", Offset: 42, Value: []byte("{invalid-json")}
 		if err := c.processMessage(context.Background(), poison); err != nil {
@@ -415,7 +448,7 @@ func TestStart_ProcessesQueueAndClosesCleanly(t *testing.T) {
 	var processed []uuid.UUID
 	doneCh := make(chan struct{})
 
-	c.Register("OrderPlaced", func(_ context.Context, _ pgx.Tx, evt event.Envelope) error {
+	if err := c.Register("OrderPlaced", func(_ context.Context, _ pgx.Tx, evt event.Envelope) error {
 		mu.Lock()
 		processed = append(processed, evt.ID)
 		if len(processed) == 2 {
@@ -423,7 +456,9 @@ func TestStart_ProcessesQueueAndClosesCleanly(t *testing.T) {
 		}
 		mu.Unlock()
 		return nil
-	})
+	}); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	startErr := make(chan error, 1)
@@ -464,14 +499,148 @@ func TestCloseBeforeStart_ReturnsCleanly(t *testing.T) {
 		GroupID: "grp-lazy",
 		Topic:   "orders.placed",
 	}
-	c.Register("OrderPlaced", func(_ context.Context, _ pgx.Tx, _ event.Envelope) error {
+	if err := c.Register("OrderPlaced", func(_ context.Context, _ pgx.Tx, _ event.Envelope) error {
 		return nil
-	})
+	}); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
 
 	if err := c.Close(); err != nil {
 		t.Fatalf("Close before Start returned error: %v", err)
 	}
 	if err := c.Start(context.Background()); err != nil {
 		t.Fatalf("Start after Close returned error: %v", err)
+	}
+}
+
+type recordingConsumerObserver struct {
+	mu        sync.Mutex
+	processed int
+	dedupHits int
+	errTypes  []string
+}
+
+func (o *recordingConsumerObserver) OnProcessed(string, time.Duration) {
+	o.mu.Lock()
+	o.processed++
+	o.mu.Unlock()
+}
+
+func (o *recordingConsumerObserver) OnDedupHit(string) {
+	o.mu.Lock()
+	o.dedupHits++
+	o.mu.Unlock()
+}
+
+func (o *recordingConsumerObserver) OnError(eventType string) {
+	o.mu.Lock()
+	o.errTypes = append(o.errTypes, eventType)
+	o.mu.Unlock()
+}
+
+func TestDuplicateRollsBackBeforeCommitOffset(t *testing.T) {
+	runner := &fakeTxRunner{}
+	reader := &fakeReader{}
+	store := &fakeDedupStore{}
+	cfg := DefaultConfig()
+	cfg.Logger = quietLogger()
+
+	c, err := newWithDeps(runner, reader, store, "grp-dup-rb", cfg)
+	if err != nil {
+		t.Fatalf("newWithDeps: %v", err)
+	}
+	if err := c.Register("OrderPlaced", func(_ context.Context, _ pgx.Tx, _ event.Envelope) error { return nil }); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+
+	env := event.New("Order", "ord-1", "OrderPlaced", []byte(`{"id":"ord-1"}`))
+	if err := c.processMessage(context.Background(), marshalEnvelopeMsg(t, env, 1)); err != nil {
+		t.Fatalf("first delivery failed: %v", err)
+	}
+
+	var rolledBackBeforeCommit bool
+	reader.onCommitHook = func() {
+		runner.mu.Lock()
+		defer runner.mu.Unlock()
+		if len(runner.txs) == 2 && runner.txs[1].rolledBack {
+			rolledBackBeforeCommit = true
+		}
+	}
+	if err := c.processMessage(context.Background(), marshalEnvelopeMsg(t, env, 2)); err != nil {
+		t.Fatalf("duplicate delivery failed: %v", err)
+	}
+	if !rolledBackBeforeCommit {
+		t.Fatal("expected duplicate tx to roll back BEFORE CommitMessages RPC")
+	}
+}
+
+func TestObserver_ReportsDecodeInvalidAndUnknownErrors(t *testing.T) {
+	obs := &recordingConsumerObserver{}
+	cfg := DefaultConfig()
+	cfg.Logger = quietLogger()
+	cfg.Observer = obs
+	cfg.DeadLetterHandler = func(_ context.Context, _ kafka.Message, _ error) error { return nil }
+
+	c, _ := newWithDeps(&fakeTxRunner{}, &fakeReader{}, &fakeDedupStore{}, "grp-obs", cfg)
+	if err := c.Register("OrderPlaced", func(_ context.Context, _ pgx.Tx, _ event.Envelope) error { return nil }); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+
+	_ = c.processMessage(context.Background(), kafka.Message{Value: []byte("{bad")})
+	_ = c.processMessage(context.Background(), kafka.Message{Value: []byte(`{"id":"00000000-0000-0000-0000-000000000000","event_type":""}`)})
+	_ = c.processMessage(context.Background(), marshalEnvelopeMsg(t, event.New("Order", "o-1", "OrderCancelled", []byte(`{}`)), 3))
+
+	if len(obs.errTypes) != 3 || obs.errTypes[0] != "decode_error" || obs.errTypes[1] != "invalid_envelope" || obs.errTypes[2] != "OrderCancelled" {
+		t.Fatalf("unexpected observer errors: %v", obs.errTypes)
+	}
+}
+
+func TestRetryBackoffDelay_ExponentialAndCapped(t *testing.T) {
+	base := 250 * time.Millisecond
+	if got := retryBackoffDelay(0, base); got != 250*time.Millisecond {
+		t.Fatalf("retry 0: got %v", got)
+	}
+	if got := retryBackoffDelay(1, base); got != 500*time.Millisecond {
+		t.Fatalf("retry 1: got %v", got)
+	}
+	if got := retryBackoffDelay(2, base); got != 1000*time.Millisecond {
+		t.Fatalf("retry 2: got %v", got)
+	}
+	if got := retryBackoffDelay(10, base); got != 5*time.Second {
+		t.Fatalf("retry 10 cap: got %v", got)
+	}
+}
+
+func TestStart_ReturnsNilOnDeadlineExceededDuringProcess(t *testing.T) {
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(40*time.Millisecond))
+	defer cancel()
+
+	env := event.New("Order", "o-dl", "OrderPlaced", []byte(`{}`))
+	reader := &fakeReader{msgs: []kafka.Message{marshalEnvelopeMsg(t, env, 0)}}
+	cfg := DefaultConfig()
+	cfg.Logger = quietLogger()
+	c, _ := newWithDeps(&fakeTxRunner{}, reader, &fakeDedupStore{}, "grp-dl", cfg)
+	if err := c.Register("OrderPlaced", func(hCtx context.Context, _ pgx.Tx, _ event.Envelope) error {
+		<-hCtx.Done()
+		return hCtx.Err()
+	}); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+
+	if err := c.Start(ctx); err != nil {
+		t.Fatalf("expected nil on DeadlineExceeded shutdown, got: %v", err)
+	}
+}
+
+func TestRegister_RejectsInvalidInputs(t *testing.T) {
+	c, err := newBaseConsumer(&fakeTxRunner{}, &fakeDedupStore{}, "grp-reg", DefaultConfig())
+	if err != nil {
+		t.Fatalf("newBaseConsumer: %v", err)
+	}
+	if err := c.Register("   ", func(_ context.Context, _ pgx.Tx, _ event.Envelope) error { return nil }); err == nil {
+		t.Fatal("expected error for blank eventType")
+	}
+	if err := c.Register("OrderPlaced", nil); err == nil {
+		t.Fatal("expected error for nil handler")
 	}
 }

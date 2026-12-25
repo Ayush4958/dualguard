@@ -16,17 +16,15 @@ func (noopObserver) OnProcessed(string, time.Duration) {}
 func (noopObserver) OnDedupHit(string)                 {}
 func (noopObserver) OnError(string)                    {}
 
-// WithObserver registers an observability callback receiver. Passing nil keeps
-// the default no-op observer.
+// WithObserver registers an observability callback receiver. Passing nil reverts
+// to the default no-op observer.
 func WithObserver(obs Observer) Option {
 	return func(c *Config) {
-		if obs != nil {
-			c.Observer = obs
-		}
+		c.Observer = obs
 	}
 }
 
-func (c *idempotentConsumer) observer() Observer {
+func (c *Consumer) observer() Observer {
 	if c.cfg.Observer == nil {
 		return noopObserver{}
 	}
