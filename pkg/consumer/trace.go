@@ -13,6 +13,8 @@ import (
 	"github.com/Ayush4958/dualguard/pkg/event"
 )
 
+// tracer uses the stable instrumentation scope "dualguard/consumer"; changing it
+// breaks dashboard/query continuity for existing OpenTelemetry consumers.
 var tracer = otel.Tracer("dualguard/consumer")
 
 // startProcessSpan restores W3C trace context from Kafka message headers (fallback)

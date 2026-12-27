@@ -1,6 +1,6 @@
-# DualGuard Standalone Relay Sidecar (`cmd/relay`)
+# DualGuard Standalone Relay Sidecar (`apps/cmd/relay`)
 
-Non-Go services (Python, Node.js, Java, Rust, etc.)—or Go services that prefer decoupling background polling from request-serving binaries—can stage events directly into PostgreSQL `outbox_events` and run `cmd/relay` as a standalone daemon or container.
+Non-Go services (Python, Node.js, Java, Rust, etc.)—or Go services that prefer decoupling background polling from request-serving binaries—can stage events directly into PostgreSQL `outbox_events` and run `apps/cmd/relay` as a standalone daemon or container.
 
 ---
 
@@ -19,13 +19,13 @@ docker run --rm \
   ghcr.io/ayush4958/dualguard-relay:v0.1.0
 ```
 
-### Build Locally From Source
+### Build Locally From Source (Requires Go `1.26.0+` or Docker)
 
 ```bash
-# Binary
-go build -o dualguard-relay ./cmd/relay
+# Binary (from apps/ module)
+(cd apps && go build -o ../dualguard-relay ./cmd/relay)
 
-# Container image
+# Container image (TARGET_PKG is relative to /src/apps inside deployments/Dockerfile)
 docker build -f deployments/Dockerfile --build-arg TARGET_PKG=cmd/relay -t dualguard-relay:dev .
 ```
 
@@ -35,7 +35,7 @@ docker build -f deployments/Dockerfile --build-arg TARGET_PKG=cmd/relay -t dualg
 
 Run migrations before starting your producer service:
 - Either apply all files in `pkg/outbox/migrations/*.sql` (`000001` → `000002` → `000003`) using `golang-migrate`, Flyway, or Liquibase, **or**
-- Pass `--ensure-schema` (`ENSURE_SCHEMA=true`) to `cmd/relay` to idempotently create/upgrade the table and partial indexes on startup.
+- Pass `--ensure-schema` (`ENSURE_SCHEMA=true`) to `dualguard-relay` to idempotently create/upgrade the table and partial indexes on startup.
 
 Inside your application's local ACID PostgreSQL transaction (`BEGIN ... COMMIT`), insert your business rows **and** one `outbox_events` row:
 
@@ -83,9 +83,9 @@ COMMIT;
 ## 3. Kafka Wire Output Format
 
 > [!IMPORTANT]
-> `cmd/relay` sets **`AllowAutoTopicCreation = false`** by default so typoed topic names fail loudly instead of silently creating under-replicated broker topics. Pre-create your destination Kafka topic (or pass `--auto-create-topic` / `KAFKA_AUTO_CREATE_TOPIC=true` in local dev).
+> `dualguard-relay` sets **`AllowAutoTopicCreation = false`** by default so typoed topic names fail loudly instead of silently creating under-replicated broker topics. Pre-create your destination Kafka topic (or pass `--auto-create-topic` / `KAFKA_AUTO_CREATE_TOPIC=true` in local dev).
 
-For each claimed row, `cmd/relay` produces one Kafka record to `--topic`:
+For each claimed row, `dualguard-relay` produces one Kafka record to `--topic`:
 - **Partition Key:** UTF-8 bytes of `aggregate_id` (hashed via `kafka.Hash`)
 - **Message Value (JSON Envelope with unencoded JSON `payload`, no base64):**
   ```json
@@ -103,7 +103,7 @@ For each claimed row, `cmd/relay` produces one Kafka record to `--topic`:
 
 ---
 
-## 4. Configuration Reference (`cmd/relay`)
+## 4. Configuration Reference (`apps/cmd/relay`)
 
 | Flag | Environment Variable | Default | Purpose |
 |---|---|---|---|

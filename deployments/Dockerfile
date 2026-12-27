@@ -7,10 +7,15 @@ ARG VERSION=dev
 WORKDIR /src
 
 COPY go.mod go.sum ./
+COPY apps/go.mod apps/go.sum ./apps/
+WORKDIR /src/apps
 RUN --mount=type=cache,target=/go/pkg/mod \
     go mod download
 
-COPY . .
+WORKDIR /src
+COPY pkg/ ./pkg/
+COPY apps/ ./apps/
+WORKDIR /src/apps
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \

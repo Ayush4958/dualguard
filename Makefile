@@ -71,67 +71,75 @@ migrate-consumer-down:
 ## Run unit tests (fast, no Docker required)
 test:
 	go test -v $(RACE) -count=1 ./...
+	cd apps && go test -v $(RACE) -count=1 ./...
 
 ## Run unit tests explicitly
 test-unit:
 	go test -v $(RACE) -count=1 ./...
+	cd apps && go test -v $(RACE) -count=1 ./...
 
 ## Run integration tests (requires Docker / Testcontainers; -p 1 avoids parallel container resource spikes; excludes benchmarks)
 test-integration:
-	@list="$$(go list -tags=integration ./...)" && pkgs="$$(printf '%s\n' "$$list" | grep -v '/benchmarks$$')" && test -n "$$pkgs" && go test -v $(RACE) -tags=integration -p 1 -count=1 $$pkgs
+	@cd apps && list="$$(go list -tags=integration ./...)" && pkgs="$$(printf '%s\n' "$$list" | grep -v '/benchmarks$$')" && test -n "$$pkgs" && go test -v $(RACE) -tags=integration -p 1 -count=1 $$pkgs
 
 ## Run all tests (unit + integration; excludes benchmarks)
 test-all:
-	@list="$$(go list -tags=integration ./...)" && pkgs="$$(printf '%s\n' "$$list" | grep -v '/benchmarks$$')" && test -n "$$pkgs" && go test -v $(RACE) -tags=integration -p 1 -count=1 $$pkgs
+	go test -v $(RACE) -count=1 ./...
+	@cd apps && list="$$(go list -tags=integration ./...)" && pkgs="$$(printf '%s\n' "$$list" | grep -v '/benchmarks$$')" && test -n "$$pkgs" && go test -v $(RACE) -tags=integration -p 1 -count=1 $$pkgs
 
 ## Run event package tests only
 test-event:
 	go test -v $(RACE) -count=1 ./pkg/event/...
 
-## Run outbox package integration tests only
+## Run outbox package unit and integration tests
 test-outbox:
-	go test -v $(RACE) -tags=integration -count=1 ./pkg/outbox/...
+	go test -v $(RACE) -count=1 ./pkg/outbox/...
+	cd apps && go test -v $(RACE) -tags=integration -count=1 ./integration/outbox/...
 
-## Run relay package integration tests only
+## Run relay package unit and integration tests
 test-relay:
-	go test -v $(RACE) -tags=integration -count=1 ./pkg/relay/...
+	go test -v $(RACE) -count=1 ./pkg/relay/...
+	cd apps && go test -v $(RACE) -tags=integration -count=1 ./integration/relay/...
 
-## Run consumer package integration tests only
+## Run consumer package unit and integration tests
 test-consumer:
-	go test -v $(RACE) -tags=integration -count=1 ./pkg/consumer/...
+	go test -v $(RACE) -count=1 ./pkg/consumer/...
+	cd apps && go test -v $(RACE) -tags=integration -count=1 ./integration/consumer/...
 
 ## Run full chaos testing suite (unit + integration scenarios)
 test-chaos:
-	go test -v $(RACE) -tags=integration -p 1 -count=1 ./chaos/...
+	cd apps && go test -v $(RACE) -tags=integration -p 1 -count=1 ./chaos/...
 
 ## Run naive dual-write chaos tests and print consistency report
 chaos-naive:
-	go test -v $(RACE) -tags=integration -count=1 ./chaos/scenarios -run '_Naive$$'
+	cd apps && go test -v $(RACE) -tags=integration -count=1 ./chaos/scenarios -run '_Naive$$'
 
 ## Run DualGuard outbox chaos tests and print consistency report
 chaos-outbox:
-	go test -v $(RACE) -tags=integration -count=1 ./chaos/scenarios -run '_Outbox$$'
+	cd apps && go test -v $(RACE) -tags=integration -count=1 ./chaos/scenarios -run '_Outbox$$'
 
 ## Seed synthetic PENDING events into outbox_events
 seed-outbox:
-	go run ./scripts/seed_outbox.go --db="$(DB_URL)" --count=50
+	cd apps && go run ./scripts/seed_outbox.go --db="$(DB_URL)" --count=50
 
 ## Start the outbox relay daemon
 run-relay:
-	go run ./cmd/relay/main.go --db="$(DB_URL)" --brokers="$(KAFKA_BROKERS)" --topic="$(KAFKA_TOPIC)"
+	cd apps && go run ./cmd/relay/main.go --db="$(DB_URL)" --brokers="$(KAFKA_BROKERS)" --topic="$(KAFKA_TOPIC)"
 
 ## Start the idempotent test consumer
 run-consumer:
-	go run ./scripts/test-consumer --db="$(DB_URL)" --brokers="$(KAFKA_BROKERS)" --topic="$(KAFKA_TOPIC)"
+	cd apps && go run ./scripts/test-consumer --db="$(DB_URL)" --brokers="$(KAFKA_BROKERS)" --topic="$(KAFKA_TOPIC)"
 
 ## Run containerized throughput and latency benchmarks
 bench:
-	go test -tags=integration -run=^$$ -bench=. -benchtime=10s -v ./benchmarks/...
+	cd apps && go test -tags=integration -run=^$$ -bench=. -benchtime=10s -v ./benchmarks/...
 
 ## Build all packages and binaries
 build:
 	go build ./...
+	cd apps && go build ./...
 
 ## Clean build artifacts
 clean:
 	go clean ./...
+	cd apps && go clean ./...

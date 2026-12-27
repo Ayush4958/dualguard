@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- **Go** `1.26+` (or Go `1.22+` with `GOTOOLCHAIN=go1.26.0`)
+- **Go** `1.26.0+` for both the root Go SDK (`pkg/{event,outbox,relay,consumer}`) and `apps/` (sidecar, demos, chaos harness, benchmarks, and integration tests)
 - **Docker** & **Docker Compose** (for the demo/observability stack, chaos harness, and Testcontainers suites)
 - [`golang-migrate`](https://github.com/golang-migrate/migrate) CLI (only needed if running migrations manually outside the auto-migrating demo apps)
 
@@ -14,7 +14,7 @@
 make test
 ```
 
-Runs `go test -v -race -count=1 ./...` across all packages including `pkg/event`, `pkg/outbox`, `pkg/relay`, `pkg/consumer`, `internal/telemetry`, `cmd/relay`, `demo/`, and `chaos/auditor`.
+Runs `go test -v -race -count=1 ./...` in both the root SDK module (`pkg/event`, `pkg/outbox`, `pkg/relay`, `pkg/consumer`) and `apps/` (`internal/telemetry`, `cmd/relay`, `demo/`, `chaos/auditor`, `chaos/harness`).
 
 ---
 
@@ -27,7 +27,7 @@ Starts PostgreSQL, Apache Kafka KRaft, `order-service` (`:8081`), `naive-service
 make telemetry-up
 
 # Send mirrored traffic to DualGuard (:8081) and Naive (:8082)
-go run ./scripts/load_gen.go --url=http://localhost:8081 --naive-url=http://localhost:8082 --rate=50 --duration=15s
+(cd apps && go run ./scripts/load_gen.go --url=http://localhost:8081 --naive-url=http://localhost:8082 --rate=50 --duration=15s)
 ```
 
 Or send individual test orders with `curl`:
@@ -98,7 +98,7 @@ make chaos-naive
 make chaos-outbox
 make test-chaos
 
-# Full integration suite across pkg/outbox, pkg/relay, pkg/consumer, and chaos/
+# Full integration suite across apps/integration/{outbox,relay,consumer} and apps/chaos/
 make test-integration
 
 # Containerized throughput (Batch50/100/500) and P50/P95/P99 latency benchmarks
@@ -109,7 +109,7 @@ make bench
 
 ## 5. Library Usage (`pkg/event`, `pkg/outbox`, `pkg/relay`, `pkg/consumer`)
 
-Install the module in an external Go project (requires **Go `1.26.0`**, **PostgreSQL + `pgx/v5`**, and **Apache Kafka + `segmentio/kafka-go`**):
+Install the module in an external Go project (requires **Go `1.26.0+`**, **PostgreSQL + `pgx/v5`**, and **Apache Kafka + `segmentio/kafka-go`**):
 
 ```bash
 # Once v0.1.0 is tagged (pre-release: use a commit SHA instead of v0.1.0)
@@ -125,7 +125,7 @@ go get github.com/Ayush4958/dualguard@v0.1.0
 > - **Per-aggregate ordering:** Default multi-worker polling (`WorkerCount=4`) provides **best-effort** ordering per aggregate for higher throughput. Enable `relay.WithStrictAggregateOrdering(true)` when strict causal ordering per `(aggregate_type, aggregate_id)` matters more than single-aggregate burst throughput.
 > - **Wire payload format (`json.RawMessage`):** `event.Envelope.Payload` uses `json.RawMessage` (not raw binary `[]byte`) so Kafka messages remain clean, human-readable JSON (e.g., `"payload":{"order_id":"123"}`) instead of base64 text. `Validate()` rejects non-JSON payloads; non-JSON binary codecs (Protobuf, Avro) must wrap bytes in valid JSON or use a custom envelope + `BYTEA` schema + custom `Serializer`.
 > - **Strict config & error defaults:** `outbox.NewWriter`, `relay.New`, `consumer.New` (returning `(*Consumer, error)`), and `consumer.Register` all fail fast and return errors on invalid inputs (`""`, `0`, `-1`, `nil` handler/pool) instead of silently ignoring options or panicking. If a message exhausts consumer retries and no `DeadLetterHandler` is set, `consumer.Start` stops loudly so events are never silently dropped.
-> - **W3C trace propagation:** `pkg/outbox`, `pkg/relay`, and `pkg/consumer` use the global OpenTelemetry propagator (`internal/telemetry` is private). To enable trace propagation across Postgres and Kafka, configure it once at startup:
+> - **W3C trace propagation:** `pkg/outbox`, `pkg/relay`, and `pkg/consumer` use the global OpenTelemetry propagator (`apps/internal/telemetry` is private to the `apps/` module). To enable trace propagation across Postgres and Kafka, configure it once at startup:
 >   ```go
 >   import (
 >       "go.opentelemetry.io/otel"
@@ -137,7 +137,7 @@ go get github.com/Ayush4958/dualguard@v0.1.0
 >       propagation.Baggage{},
 >   ))
 >   ```
-> - **Dependency note:** DualGuard is currently a single Go module (`go.mod` still lists `testcontainers-go`, `toxiproxy/v2`, `prometheus/client_golang`, `otlptracegrpc`, and `grpc` for tests/demos/observability, so they still appear in module-graph/SCA scans). For external Go `1.26+` callers importing only `pkg/{event,outbox,relay,consumer}`, Go's lazy module loading avoids compiling those unused packages—verify your own `go.mod`/`go.sum` with `go mod tidy`.
+> - **Dependency isolation:** The root module (`go.mod`) ships only the Go SDK (`uuid`, `pgx/v5`, `kafka-go`, `otel`, `otel/trace`). Non-SDK tooling (`testcontainers-go`, `toxiproxy/v2`, `prometheus/client_golang`, `otlptracegrpc`, `grpc`) is isolated inside the separate `apps/go.mod` module and does not appear in root `go.mod` or `go.sum`. (`github.com/xdg-go/*` checksums remain in `go.sum` because `segmentio/kafka-go` requires them in its own `go.mod`.)
 
 ### Producer: Atomic Business Write + Outbox Enlistment
 

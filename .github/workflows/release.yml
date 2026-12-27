@@ -20,11 +20,22 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: "1.26.x"
+          cache-dependency-path: |
+            go.sum
+            apps/go.sum
 
-      - name: Build and Unit Tests
+      - name: Build, Vet, and Unit Tests (root SDK)
         run: |
           go build ./...
+          go vet ./...
+          go test -v -race -count=1 ./...
+
+      - name: Build, Vet, and Unit Tests (apps)
+        working-directory: apps
+        run: |
+          go build ./...
+          go vet ./...
           go test -v -race -count=1 ./...
 
   docker-relay:
