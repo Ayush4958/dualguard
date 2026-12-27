@@ -1,5 +1,9 @@
 # DualGuard: Repository & Directory Structure
 
+DualGuard uses a two-module Go layout:
+- **Root module (`go.mod`, Go `1.26.0`):** Pure public Go SDK (`pkg/{event,outbox,relay,consumer}`).
+- **Apps module (`apps/go.mod`, Go `1.26.0`):** Standalone relay sidecar, reference demo apps, chaos suite, telemetry, benchmarks, scripts, and Docker-backed integration tests (`replace github.com/Ayush4958/dualguard => ..`).
+
 ```
 dualguard/
 ├── .github/
@@ -7,63 +11,83 @@ dualguard/
 │       ├── ci.yml
 │       └── release.yml
 ├── .gitignore
+├── CHANGELOG.md
 ├── LICENSE
 ├── Makefile
 ├── README.md
 ├── go.mod
 ├── go.sum
 │
-├── benchmarks/
-│   ├── bench_suite_test.go
-│   ├── latency_test.go
-│   └── throughput_test.go
-│
-├── chaos/
-│   ├── auditor/
-│   │   ├── auditor_test.go
-│   │   ├── consistency_checker.go
-│   │   └── report.go
-│   ├── harness/
-│   │   ├── harness_test.go
-│   │   ├── kafka_inspector.go
-│   │   ├── process.go
-│   │   └── toxiproxy.go
-│   ├── results/
-│   │   └── .gitkeep
-│   └── scenarios/
-│       ├── broker_unavailable_test.go
-│       ├── crash_after_db_write_test.go
-│       ├── duplicate_delivery_test.go
-│       ├── network_partition_test.go
-│       ├── relay_crash_recovery_test.go
-│       └── suite_test.go
-│
-├── cmd/
-│   └── relay/
-│       ├── main.go
-│       └── main_test.go
-│
-├── demo/
+├── apps/
+│   ├── go.mod
+│   ├── go.sum
+│   ├── benchmarks/
+│   │   ├── bench_suite_test.go
+│   │   ├── latency_test.go
+│   │   └── throughput_test.go
+│   ├── chaos/
+│   │   ├── auditor/
+│   │   │   ├── auditor_test.go
+│   │   │   ├── consistency_checker.go
+│   │   │   └── report.go
+│   │   ├── harness/
+│   │   │   ├── harness_test.go
+│   │   │   ├── kafka_inspector.go
+│   │   │   ├── process.go
+│   │   │   └── toxiproxy.go
+│   │   ├── results/
+│   │   │   └── .gitkeep
+│   │   └── scenarios/
+│   │       ├── broker_unavailable_test.go
+│   │       ├── crash_after_db_write_test.go
+│   │       ├── duplicate_delivery_test.go
+│   │       ├── network_partition_test.go
+│   │       ├── relay_crash_recovery_test.go
+│   │       └── suite_test.go
+│   ├── cmd/
+│   │   └── relay/
+│   │       ├── main.go
+│   │       └── main_test.go
+│   ├── demo/
+│   │   ├── internal/
+│   │   │   └── demokit/
+│   │   │       ├── domain.go
+│   │   │       ├── domain_test.go
+│   │   │       ├── http.go
+│   │   │       ├── kafka.go
+│   │   │       └── schema.go
+│   │   ├── naive/
+│   │   │   ├── main.go
+│   │   │   └── main_test.go
+│   │   ├── order-service/
+│   │   │   ├── handler.go
+│   │   │   ├── handler_test.go
+│   │   │   ├── main.go
+│   │   │   └── model.go
+│   │   └── shipping-service/
+│   │       ├── handler.go
+│   │       ├── handler_test.go
+│   │       ├── main.go
+│   │       └── model.go
+│   ├── integration/
+│   │   ├── consumer/
+│   │   │   └── idempotent_integration_test.go
+│   │   ├── outbox/
+│   │   │   └── writer_integration_test.go
+│   │   └── relay/
+│   │       └── relay_integration_test.go
 │   ├── internal/
-│   │   └── demokit/
-│   │       ├── domain.go
-│   │       ├── domain_test.go
-│   │       ├── http.go
-│   │       ├── kafka.go
-│   │       └── schema.go
-│   ├── naive/
-│   │   ├── main.go
-│   │   └── main_test.go
-│   ├── order-service/
-│   │   ├── handler.go
-│   │   ├── handler_test.go
-│   │   ├── main.go
-│   │   └── model.go
-│   └── shipping-service/
-│       ├── handler.go
-│       ├── handler_test.go
-│       ├── main.go
-│       └── model.go
+│   │   ├── telemetry/
+│   │   │   ├── metrics.go
+│   │   │   ├── telemetry_test.go
+│   │   │   └── tracing.go
+│   │   └── testinfra/
+│   │       └── kafka.go
+│   └── scripts/
+│       ├── load_gen.go
+│       ├── seed_outbox.go
+│       └── test-consumer/
+│           └── main.go
 │
 ├── deployments/
 │   ├── Dockerfile
@@ -113,66 +137,49 @@ dualguard/
 │           ├── phase-5-plan.md
 │           └── phase-6-plan.md
 │
-├── internal/
-│   ├── telemetry/
-│   │   ├── metrics.go
-│   │   ├── telemetry_test.go
-│   │   └── tracing.go
-│   └── testinfra/
-│       └── kafka.go
-│
-├── pkg/
-│   ├── consumer/
-│   │   ├── migrations/
-│   │   │   ├── 000001_create_idempotency_keys.down.sql
-│   │   │   └── 000001_create_idempotency_keys.up.sql
-│   │   ├── dedup_store.go
-│   │   ├── example_test.go
-│   │   ├── handler.go
-│   │   ├── idempotent.go
-│   │   ├── idempotent_integration_test.go
-│   │   ├── idempotent_unit_test.go
-│   │   ├── migrations.go
-│   │   ├── observer.go
-│   │   ├── options.go
-│   │   └── trace.go
-│   ├── event/
-│   │   ├── envelope.go
-│   │   ├── envelope_test.go
-│   │   └── serializer.go
-│   ├── outbox/
-│   │   ├── migrations/
-│   │   │   ├── 000001_create_outbox_table.down.sql
-│   │   │   ├── 000001_create_outbox_table.up.sql
-│   │   │   ├── 000002_add_relay_columns_and_indexes.down.sql
-│   │   │   ├── 000002_add_relay_columns_and_indexes.up.sql
-│   │   │   ├── 000003_add_claim_token_and_indexes.down.sql
-│   │   │   └── 000003_add_claim_token_and_indexes.up.sql
-│   │   ├── example_test.go
-│   │   ├── migrations.go
-│   │   ├── options.go
-│   │   ├── trace.go
-│   │   ├── writer.go
-│   │   ├── writer_integration_test.go
-│   │   └── writer_unit_test.go
-│   └── relay/
-│       ├── cleaner.go
-│       ├── example_test.go
-│       ├── marker.go
-│       ├── observer.go
-│       ├── options.go
-│       ├── poller.go
-│       ├── publisher.go
-│       ├── relay.go
-│       ├── relay_integration_test.go
-│       ├── relay_unit_test.go
-│       └── trace.go
-│
-└── scripts/
-    ├── load_gen.go
-    ├── seed_outbox.go
-    └── test-consumer/
-        └── main.go
+└── pkg/
+    ├── consumer/
+    │   ├── migrations/
+    │   │   ├── 000001_create_idempotency_keys.down.sql
+    │   │   └── 000001_create_idempotency_keys.up.sql
+    │   ├── dedup_store.go
+    │   ├── example_test.go
+    │   ├── handler.go
+    │   ├── idempotent.go
+    │   ├── idempotent_unit_test.go
+    │   ├── migrations.go
+    │   ├── observer.go
+    │   ├── options.go
+    │   └── trace.go
+    ├── event/
+    │   ├── envelope.go
+    │   ├── envelope_test.go
+    │   └── serializer.go
+    ├── outbox/
+    │   ├── migrations/
+    │   │   ├── 000001_create_outbox_table.down.sql
+    │   │   ├── 000001_create_outbox_table.up.sql
+    │   │   ├── 000002_add_relay_columns_and_indexes.down.sql
+    │   │   ├── 000002_add_relay_columns_and_indexes.up.sql
+    │   │   ├── 000003_add_claim_token_and_indexes.down.sql
+    │   │   └── 000003_add_claim_token_and_indexes.up.sql
+    │   ├── example_test.go
+    │   ├── migrations.go
+    │   ├── options.go
+    │   ├── trace.go
+    │   ├── writer.go
+    │   └── writer_unit_test.go
+    └── relay/
+        ├── cleaner.go
+        ├── example_test.go
+        ├── marker.go
+        ├── observer.go
+        ├── options.go
+        ├── poller.go
+        ├── publisher.go
+        ├── relay.go
+        ├── relay_unit_test.go
+        └── trace.go
 ```
 
 ---
@@ -182,18 +189,19 @@ dualguard/
 ### Root Configuration
 | File | Type | Purpose |
 |---|---|---|
-| `go.mod` / `go.sum` | Go Module Metadata | Dependency tree tracking (`pgx`, `kafka-go`, Toxiproxy client, OTel). |
-| `Makefile` | Build Automation | One-command orchestration (`make up`, `make chaos`, `make bench`, `make audit`). |
-| `README.md` | Markdown Documentation | Project overview, current phase status, quickstart, and usage examples. |
+| `go.mod` / `go.sum` | Go Module Metadata | Minimal Go `1.26.0` SDK dependency graph (`uuid`, `pgx/v5`, `kafka-go`, `otel`, `otel/trace`). |
+| `Makefile` | Build Automation | One-command orchestration across root SDK and `apps/` (`make test`, `make test-integration`, `make demo-up`, `make bench`). |
+| `README.md` | Markdown Documentation | Project overview, install instructions, and documentation index. |
+| `CHANGELOG.md` | Markdown Documentation | Release notes and pre-`v1.0.0` SemVer compatibility policy. |
 | `LICENSE` | Plain Text | MIT open-source license. |
-| `.github/workflows/ci.yml` | GitHub Actions YAML | Automated build, `-race` unit tests, and Testcontainers integration CI. |
-| `.github/workflows/release.yml` | GitHub Actions YAML | Tag-triggered (`v*`) multi-arch GHCR container build and release verification for `cmd/relay`. |
-| `.gitignore` | Git Config | Ignores local bin outputs, test cache, and transient benchmark files. |
+| `.github/workflows/ci.yml` | GitHub Actions YAML | Go `1.26.x`/`1.27.x` SDK matrix, `apps/` build/vet/unit/integration tests, and `govulncheck`. |
+| `.github/workflows/release.yml` | GitHub Actions YAML | Tag-triggered (`v*`) verification across both modules and multi-arch GHCR push for `apps/cmd/relay`. |
+| `.gitignore` | Git Config | Ignores local bin outputs, `go.work`, and generated chaos/benchmark results under `apps/`. |
 
 ---
 
-### `pkg/` — Public Reusable Library
-Exported packages designed for external import.
+### `pkg/` — Public Reusable Library (Root Module, Go `1.26.0`)
+Exported packages designed for external import via `github.com/Ayush4958/dualguard/pkg/...`.
 
 | Path | Type | Purpose |
 |---|---|---|
@@ -205,96 +213,61 @@ Exported packages designed for external import.
 | `pkg/outbox/migrations.go` | Go Source | Embeds `Migrations` (`embed.FS`) and exposes idempotent `EnsureSchema(ctx, pool, opts...)`. |
 | `pkg/outbox/example_test.go` | Go Source | Compile-verified GoDoc examples for `EnsureSchema` and `WithTransaction`/`Enqueue`. |
 | `pkg/outbox/writer_unit_test.go` | Go Source | Fast unit tests checking validation, defaults, and guard conditions (no Docker). |
-| `pkg/outbox/writer_integration_test.go` | Go Source (`//go:build integration`) | Containerized PostgreSQL integration tests proving atomic commit and rollback. |
 | `pkg/outbox/migrations/*.sql` | Raw SQL | Versioned DDL migrations defining `outbox_events` and index optimization. |
 | `pkg/consumer/idempotent.go` | Go Source | Concrete `*Consumer` Kafka loop (`FetchMessage`, error-returning `Register`, transactional `Claim`, post-tx `CommitMessages`). |
 | `pkg/consumer/observer.go` | Go Source | Decoupled consumer lifecycle callbacks (`OnProcessed`, `OnDedupHit`, `OnError`) and `WithObserver`. |
-| `pkg/consumer/trace.go` | Go Source | Extracts W3C traceparent from Kafka/Envelope headers into `consumer.process` spans. |
+| `pkg/consumer/trace.go` | Go Source | Extracts W3C traceparent from Kafka/Envelope headers into `consumer.process` spans (scope `"dualguard/consumer"`). |
 | `pkg/consumer/dedup_store.go` | Go Source | PostgreSQL deduplication store (`INSERT ... ON CONFLICT DO NOTHING` + `PruneExpired`). |
 | `pkg/consumer/handler.go` | Go Source | User business logic (`HandlerFunc`) and poison-pill (`DeadLetterHandler`) signatures. |
 | `pkg/consumer/options.go` | Go Source | Consumer config, validation, functional options, and SQL identifier sanitization. |
 | `pkg/consumer/migrations.go` | Go Source | Embeds `Migrations` (`embed.FS`) and exposes idempotent `EnsureSchema(ctx, pool, opts...)`. |
 | `pkg/consumer/example_test.go` | Go Source | Compile-verified GoDoc example for `EnsureSchema`, `consumer.New`, and `Register`. |
 | `pkg/consumer/idempotent_unit_test.go` | Go Source | Fast unit tests covering deduplication, rollback, retry, unknown events, and DLQ (no Docker). |
-| `pkg/consumer/idempotent_integration_test.go` | Go Source (`//go:build integration`) | Containerized Postgres + Kafka tests (E2E Phase 1→2→3, duplicate race, rollback recovery). |
 | `pkg/consumer/migrations/*.sql` | Raw SQL | Versioned DDL creating `idempotency_keys` (`(key, handler_name)` PK) and expiration index. |
 | `pkg/relay/options.go` | Go Source | Relay config, validation, functional options, and SQL identifier sanitization. |
 | `pkg/relay/observer.go` | Go Source | Decoupled relay metrics callbacks (`OnPublishBatch`, `OnEventPublished`, `OnEventFailed`, `OnStaleReclaim`). |
-| `pkg/relay/trace.go` | Go Source | Producer `relay.publish_batch` OTel span linking batched outbox event trace contexts. |
+| `pkg/relay/trace.go` | Go Source | Producer `relay.publish_batch` OTel span linking batched outbox event trace contexts (scope `"dualguard/relay"`). |
 | `pkg/relay/poller.go` | Go Source | Non-blocking batch polling (`FOR UPDATE SKIP LOCKED`) and stale `IN_FLIGHT` lease reaper. |
 | `pkg/relay/publisher.go` | Go Source | Kafka batch dispatcher (`&kafka.Hash{}`, `RequireAll`, `kafka.WriteErrors` mapping). |
-| `pkg/relay/marker.go` | Go Source | Updates outbox rows to `PUBLISHED`, schedules exponential backoff retries, or marks `FAILED`. |
+| `pkg/relay/marker.go` | Go Source | Updates outbox rows to `PUBLISHED`, schedules exponential backoff retries, or marks `FAILED` with `claim_token` fencing. |
 | `pkg/relay/cleaner.go` | Go Source | Bounded-batch background sweeper purging expired `PUBLISHED` rows. |
 | `pkg/relay/relay.go` | Go Source | Master coordinator managing worker pool, reaper, cleaner, and graceful shutdown. |
 | `pkg/relay/example_test.go` | Go Source | Compile-verified GoDoc examples for `relay.New` and `WithStrictAggregateOrdering`. |
 | `pkg/relay/relay_unit_test.go` | Go Source | Fast unit tests for config, backoff math, partial batch errors, and shutdown (no Docker). |
-| `pkg/relay/relay_integration_test.go` | Go Source (`//go:build integration`) | Containerized Postgres + Kafka tests (E2E, 8-worker concurrency, ordering, crash recovery, compaction). |
 
 ---
 
-### `internal/` & `benchmarks/` — Telemetry, Test Infra, Binaries & Benchmarks
-Private runtime logic for observability, test infrastructure, standalone binaries, and performance suites.
-
+### `apps/` — Sidecar, Demos, Chaos, Telemetry, Benchmarks & Integration Tests (Go `1.26.0`)
 | Path | Type | Purpose |
 |---|---|---|
-| `internal/telemetry/tracing.go` | Go Source | Global W3C propagator, OTLP/gRPC Jaeger exporter (`InitTracing`), and `HTTPMiddleware`. |
-| `internal/telemetry/metrics.go` | Go Source | Prometheus collectors, relay/consumer observers, and `StartOutboxLagCollector`. |
-| `internal/telemetry/telemetry_test.go` | Go Source | Unit tests verifying W3C propagation, nil-map safety, and Prometheus `/metrics` output. |
-| `internal/testinfra/kafka.go` | Go Test Infra (`//go:build integration`) | Shared `apache/kafka:3.8.1` KRaft Testcontainer helper with readiness checks. |
-| `cmd/relay/main.go` | Go Binary Entry | Standalone outbox relay daemon with CLI flags/env config, OTel, `/metrics` (`:9091`), and shutdown. |
-| `cmd/relay/main_test.go` | Go Source | Unit tests verifying `/metrics` exposition, `/healthz` ping gating, and CLI helpers. |
-| `scripts/seed_outbox.go` | Go Script | CLI seeder inserting synthetic `PENDING` outbox events via `pkg/outbox`. |
-| `scripts/load_gen.go` | Go Script | Standalone concurrent HTTP load generator (`--url`, `--naive-url`, `--rate`, `--duration`). |
-| `benchmarks/bench_suite_test.go` | Go Bench Harness (`//go:build integration`) | Shared `postgres:16-alpine` + `apache/kafka:3.8.1` benchmark suite with external env override. |
-| `benchmarks/throughput_test.go` | Go Benchmark (`//go:build integration`) | `BenchmarkOutboxThroughput_Batch50/100/500` testing `Relay` batch drain rate. |
-| `benchmarks/latency_test.go` | Go Benchmark (`//go:build integration`) | `BenchmarkEndToEndLatency_P99` measuring sequential `p50`/`p95`/`p99` end-to-end latency. |
-| `scripts/test-consumer/main.go` | Go Script | Test consumer & duplicate-event producer verifying idempotency end-to-end. |
-
----
-
-### `demo/` — Reference Applications
-Minimal test fixtures for benchmarking and chaos verification.
-
-| Path | Type | Purpose |
-|---|---|---|
-| `demo/internal/demokit/*` | Go Internal Package | Shared domain models, `amount`/`total_amount` request parser, idempotent DDL helpers, and Kafka topic readiness checks. |
-| `demo/naive/*` | Go Binary Entry / Tests | Broken sequential dual-write baseline (`:8082`) with `CHAOS_DELAY_MS`, `CHAOS_CRASH_EVERY_N`, and `CHAOS_DROP_RATE` fault hooks. |
-| `demo/order-service/*` | Go Binary Entry / Handlers | Resilient producer HTTP API (`:8081`) inserting orders and outbox records atomically with embedded `pkg/relay`. |
-| `demo/shipping-service/*` | Go Binary Entry / Handlers | Resilient consumer service (`:8083`) processing shipments via `pkg/consumer` deduplication. |
-
----
-
-### `chaos/` — Fault Injection & Consistency Auditor
-Automated verification suite.
-
-| Path | Type | Purpose |
-|---|---|---|
-| `chaos/harness/toxiproxy.go` | Go Source | Wrapper around Shopify Toxiproxy v2 API to inject blackholes, latency jitter, `reset_peer`, `timeout`, and `limit_data` toxics. |
-| `chaos/harness/process.go` | Go Source | Compiled binary subprocess lifecycle controller for abrupt `SIGKILL` terminations and restarts. |
-| `chaos/harness/kafka_inspector.go`| Go Source | Reads raw Kafka partition offsets/envelopes and resets consumer group offsets for redelivery chaos tests. |
-| `chaos/harness/harness_test.go` | Go Source | Fast unit tests for Toxiproxy REST orchestration, subprocess `Kill()`, and guard checks (no Docker). |
-| `chaos/scenarios/suite_test.go` | Go Source (`//go:build integration`) | Shared `TestMain` orchestrating `postgres`, `toxiproxy`, and `kafka` containers with multi-listener proxy routing. |
-| `chaos/scenarios/*_test.go` | Go Integration Tests | Five side-by-side failure scenarios comparing Naive Dual-Write divergence vs. DualGuard zero-loss recovery. |
-| `chaos/auditor/consistency_checker.go` | Go Source | Mode-aware, set-exact reconciliation engine checking committed orders, outbox rows, Kafka messages, and unique shipments. |
-| `chaos/auditor/report.go` | Go Source | Formats terminal consistency balance sheets and writes JSON/TXT artifacts to `chaos/results/`. |
-| `chaos/auditor/auditor_test.go` | Go Source | Fast unit tests for set reconciliation invariants, masked-count detection, and JSON/ASCII report formatting. |
-
----
-
-### `benchmarks/` — Performance Profiling
-| Path | Type | Purpose |
-|---|---|---|
-| `benchmarks/throughput_test.go` | Go Benchmark | Measures sustained events/sec throughput under 1K–10K events/sec loads. |
-| `benchmarks/latency_test.go` | Go Benchmark | Measures end-to-end P50/P95/P99 latency from DB commit to consumer processing. |
+| `apps/go.mod` / `apps/go.sum` | Go Module Metadata | Non-SDK module (`testcontainers-go`, `toxiproxy/v2`, `prometheus/client_golang`, `otlptracegrpc`, `grpc`). |
+| `apps/cmd/relay/main.go` | Go Binary Entry | Standalone outbox relay sidecar with CLI/env config, TLS/SASL, `--ensure-schema`, OTel, `/metrics` (`:9091`), and shutdown. |
+| `apps/cmd/relay/main_test.go` | Go Source | Unit tests verifying `/metrics`, `/healthz`, and CLI helpers. |
+| `apps/internal/telemetry/*` | Go Internal Package | Global W3C propagator, OTLP/gRPC Jaeger exporter (`InitTracing`), `HTTPMiddleware`, and Prometheus collectors. |
+| `apps/internal/testinfra/kafka.go` | Go Test Infra (`//go:build integration`) | Shared `apache/kafka:3.8.1` KRaft Testcontainer helper with readiness checks. |
+| `apps/integration/outbox/writer_integration_test.go` | Go Source (`//go:build integration`) | Containerized PostgreSQL integration tests proving atomic commit, rollback, and schema upgrades using embedded `outbox.Migrations`. |
+| `apps/integration/relay/relay_integration_test.go` | Go Source (`//go:build integration`) | Containerized Postgres + Kafka tests (E2E, 8-worker concurrency, strict ordering, crash recovery, compaction). |
+| `apps/integration/consumer/idempotent_integration_test.go` | Go Source (`//go:build integration`) | Containerized Postgres + Kafka tests (E2E Phase 1→2→3, duplicate race, rollback recovery). |
+| `apps/demo/internal/demokit/*` | Go Internal Package | Shared domain models, `amount`/`total_amount` parser, idempotent DDL helpers, and Kafka topic readiness checks. |
+| `apps/demo/naive/*` | Go Binary Entry / Tests | Broken sequential dual-write baseline (`:8082`) with `CHAOS_DELAY_MS`, `CHAOS_CRASH_EVERY_N`, and `CHAOS_DROP_RATE` fault hooks. |
+| `apps/demo/order-service/*` | Go Binary Entry / Handlers | Resilient producer HTTP API (`:8081`) inserting orders and outbox records atomically with embedded `pkg/relay`. |
+| `apps/demo/shipping-service/*` | Go Binary Entry / Handlers | Resilient consumer service (`:8083`) processing shipments via `pkg/consumer` deduplication. |
+| `apps/chaos/harness/*` | Go Source | Toxiproxy v2 client, subprocess `SIGKILL` lifecycle controller, and Kafka inspector. |
+| `apps/chaos/scenarios/*_test.go` | Go Integration Tests | Five side-by-side failure scenarios comparing Naive Dual-Write divergence vs. DualGuard zero-loss recovery. |
+| `apps/chaos/auditor/*` | Go Source | Mode-aware, set-exact reconciliation engine and report writer (`apps/chaos/results/`). |
+| `apps/benchmarks/*` | Go Benchmark (`//go:build integration`) | Containerized `Batch50/100/500` throughput and `p50`/`p95`/`p99` latency benchmarks. |
+| `apps/scripts/seed_outbox.go` | Go Script | CLI seeder inserting synthetic `PENDING` outbox events via `pkg/outbox`. |
+| `apps/scripts/load_gen.go` | Go Script | Standalone concurrent HTTP load generator (`--url`, `--naive-url`, `--rate`, `--duration`). |
+| `apps/scripts/test-consumer/main.go` | Go Script | Test consumer & duplicate-event producer verifying idempotency end-to-end. |
 
 ---
 
 ### `deployments/` — Local Environment & Observability
 | Path | Type | Purpose |
 |---|---|---|
-| `deployments/Dockerfile` | Dockerfile (Multi-stage) | Parameterized zero-CGo static Alpine builder (`ARG TARGET_PKG`) for demo services. |
+| `deployments/Dockerfile` | Dockerfile (Multi-stage) | Two-module static Alpine builder (`WORKDIR /src/apps`, `ARG TARGET_PKG`, non-root `USER dualguard`). |
+| `deployments/docker-compose.yml` | Docker Compose (YAML) | Spins up PostgreSQL 16, Kafka 3.8 KRaft, `order-service`, `shipping-service`, `naive-service`, optional `toxiproxy` and telemetry profiles. |
 | `deployments/postgres/init.sql` | SQL Init Script | Initializes both `dualguard` (resilient) and `dualguard_naive` (naive baseline) databases. |
-| `deployments/docker-compose.yml` | Docker Compose (YAML) | Spins up PostgreSQL 16, Kafka 3.8 KRaft, `order-service`, `shipping-service`, `naive-service`, plus optional `toxiproxy` (`chaos` profile). |
 | `deployments/prometheus/prometheus.yml` | Prometheus Config (YAML) | Scrape jobs for order-service, shipping-service, and relay metrics. |
 | `deployments/grafana/dashboards/*.json` | Grafana JSON | Pre-configured dashboards: outbox lag, throughput, and live chaos telemetry. |
 | `deployments/grafana/provisioning/*/*.yml` | Grafana Config (YAML) | Auto-provisions Prometheus datasource and dashboard configurations on boot. |
@@ -306,7 +279,7 @@ Automated verification suite.
 |---|---|---|
 | `docs/intro.md` | Markdown | Problem statement, DualGuard solution, and competitive differentiators. |
 | `docs/quickstart.md` | Markdown | Prerequisites, Docker/observability quickstart, chaos/benchmark commands, and Go API examples. |
-| `docs/sidecar.md` | Markdown | Standalone `cmd/relay` sidecar guide, PostgreSQL `outbox_events` insert contract, wire schema, and TLS/SASL flags. |
+| `docs/sidecar.md` | Markdown | Standalone `apps/cmd/relay` sidecar guide, PostgreSQL `outbox_events` insert contract, wire schema, and TLS/SASL flags. |
 | `docs/tech-stack.md` | Markdown | Technology matrix, rejected alternatives, and architectural justification. |
 | `docs/prd.md` | Markdown | Product requirements, functional/non-functional criteria, acceptance metrics. |
 | `docs/roadmap.md` | Markdown | Sequential 6-phase development milestones and deliverables. |

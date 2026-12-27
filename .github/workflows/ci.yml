@@ -7,8 +7,14 @@ on:
     branches: [main]
 
 jobs:
-  test:
+  sdk:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        go-version: ["1.26.x", "1.27.x"]
+    env:
+      GOTOOLCHAIN: local
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -16,10 +22,38 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: ${{ matrix.go-version }}
+          cache-dependency-path: go.sum
 
       - name: Build
         run: go build ./...
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Unit Tests
+        run: go test -v -race -count=1 ./...
+
+  apps:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: apps/go.sum
+
+      - name: Build
+        run: go build ./...
+
+      - name: Vet
+        run: go vet ./...
 
       - name: Unit Tests
         run: go test -v -race -count=1 ./...
@@ -29,3 +63,24 @@ jobs:
           pkgs=$(go list -tags=integration ./... | grep -v '/benchmarks$')
           test -n "$pkgs"
           go test -v -tags=integration -race -p 1 -count=1 $pkgs
+
+  vulncheck:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: |
+            go.sum
+            apps/go.sum
+
+      - name: Check root SDK vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+      - name: Check apps vulnerabilities
+        working-directory: apps
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...

@@ -21,7 +21,7 @@ DualGuard eliminates dual-writes by staging events inside the **exact same Postg
 1. **Atomic Save (`pkg/outbox`):** Your service writes the business row and the event into an `outbox_events` table in the same PostgreSQL transaction. Both succeed or fail together.
 2. **Reliable Relay (`pkg/relay`):** Background workers pick up pending rows without blocking each other (`FOR UPDATE SKIP LOCKED`), push them to Kafka, retry on failures, recover crashed leases, and clean up published rows.
 3. **Deduplicated Consumer (`pkg/consumer`):** Before running your consumer handler, DualGuard claims the event ID in an `idempotency_keys` table inside the same database transaction—so duplicate Kafka deliveries are safely skipped.
-4. **Proven Under Failure (`chaos/`, `internal/telemetry/`, `benchmarks/`):** Verified with zero lost or duplicated orders across `SIGKILL` crashes, broker blackouts, and network partitions, alongside OpenTelemetry tracing, Prometheus/Grafana dashboards, and containerized benchmarks.
+4. **Proven Under Failure (`apps/chaos/`, `apps/internal/telemetry/`, `apps/benchmarks/`):** Verified with zero lost or duplicated orders across `SIGKILL` crashes, broker blackouts, and network partitions, alongside OpenTelemetry tracing, Prometheus/Grafana dashboards, and containerized benchmarks.
 
 ---
 
@@ -33,7 +33,7 @@ DualGuard eliminates dual-writes by staging events inside the **exact same Postg
   go get github.com/Ayush4958/dualguard@main
   ```
   Bootstrap schemas with `outbox.EnsureSchema` / `consumer.EnsureSchema` or the embedded `outbox.Migrations` / `consumer.Migrations` SQL files—see [Quickstart & API Usage](docs/quickstart.md#5-library-usage-pkgevent-pkgoutbox-pkgrelay-pkgconsumer).
-- **Standalone Sidecar / Non-Go Services:** Run `cmd/relay` (or the `ghcr.io/ayush4958/dualguard-relay` container image on tagged releases) alongside your PostgreSQL `outbox_events` inserts—see the [Standalone Relay Sidecar Guide](docs/sidecar.md).
+- **Standalone Sidecar / Non-Go Services:** Run `apps/cmd/relay` (or the `ghcr.io/ayush4958/dualguard-relay` container image on tagged releases) alongside your PostgreSQL `outbox_events` inserts—see the [Standalone Relay Sidecar Guide](docs/sidecar.md).
 
 ---
 
@@ -45,6 +45,7 @@ DualGuard eliminates dual-writes by staging events inside the **exact same Postg
 - [Tech Stack & Trade-Off Analysis](docs/tech-stack.md)
 - [High-Scale Evolution & Bottlenecks](docs/scalability.md)
 - [Repository Structure](docs/structure.md)
+- [Changelog](CHANGELOG.md)
 
 ---
 

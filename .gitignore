@@ -48,8 +48,8 @@ docker-compose.override.yml
 deployments/docker-compose.override.yml
 
 # Chaos test results (generated)
-chaos/results/*.json
-chaos/results/*.txt
+apps/chaos/results/*.json
+apps/chaos/results/*.txt
 
 # Benchmark results (generated)
-benchmarks/results/
+apps/benchmarks/results/

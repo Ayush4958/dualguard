@@ -10,6 +10,8 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
+// tracer uses the stable instrumentation scope "dualguard/relay"; changing it
+// breaks dashboard/query continuity for existing OpenTelemetry consumers.
 var tracer = otel.Tracer("dualguard/relay")
 
 // startPublishBatchSpan creates a producer span linked to the W3C trace contexts
