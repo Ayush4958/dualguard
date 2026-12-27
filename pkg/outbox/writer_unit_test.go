@@ -1,6 +1,8 @@
 package outbox_test
 
 import (
+	"context"
+	"io/fs"
 	"strings"
 	"testing"
 	"time"
@@ -91,4 +93,44 @@ func TestNewWriter_GuardChecks(t *testing.T) {
 			t.Fatalf("expected query timeout error, got: %v", err)
 		}
 	})
+}
+
+func TestMigrations_EmbeddedFiles(t *testing.T) {
+	entries, err := fs.ReadDir(outbox.Migrations, "migrations")
+	if err != nil {
+		t.Fatalf("read embedded migrations dir: %v", err)
+	}
+	want := map[string]bool{
+		"000001_create_outbox_table.up.sql":              false,
+		"000001_create_outbox_table.down.sql":            false,
+		"000002_add_relay_columns_and_indexes.up.sql":    false,
+		"000002_add_relay_columns_and_indexes.down.sql":  false,
+		"000003_add_claim_token_and_indexes.up.sql":      false,
+		"000003_add_claim_token_and_indexes.down.sql":    false,
+	}
+	for _, e := range entries {
+		if _, ok := want[e.Name()]; ok {
+			want[e.Name()] = true
+		}
+	}
+	for name, found := range want {
+		if !found {
+			t.Fatalf("missing embedded migration file %q", name)
+		}
+	}
+}
+
+func TestEnsureSchema_GuardChecks(t *testing.T) {
+	ctx := context.Background()
+	if err := outbox.EnsureSchema(ctx, nil); err == nil || !strings.Contains(err.Error(), "pool is nil") {
+		t.Fatalf("expected nil pool error, got: %v", err)
+	}
+
+	nonNilPool := &pgxpool.Pool{}
+	if err := outbox.EnsureSchema(ctx, nonNilPool, outbox.WithTableName("a.b.c")); err == nil || !strings.Contains(err.Error(), "invalid table name") {
+		t.Fatalf("expected invalid table name error, got: %v", err)
+	}
+	if err := outbox.EnsureSchema(ctx, nonNilPool, outbox.WithQueryTimeout(0)); err == nil || !strings.Contains(err.Error(), "query timeout") {
+		t.Fatalf("expected query timeout error, got: %v", err)
+	}
 }

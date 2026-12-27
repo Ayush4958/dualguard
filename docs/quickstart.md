@@ -117,7 +117,10 @@ go get github.com/Ayush4958/dualguard@v0.1.0
 ```
 
 > **Required setup notes for external callers:**
-> - **Database schemas:** Apply all SQL migrations from `pkg/outbox/migrations/*.sql` (including `000003_add_claim_token_and_indexes.up.sql` on existing DBs) and `pkg/consumer/migrations/*.sql` before starting your service. (Embedded Go migration helpers are not included yet.)
+> - **Database schemas (choose one):**
+>   - **Zero-dependency Go bootstrap:** Call `outbox.EnsureSchema(ctx, pool)` (producer DB) and `consumer.EnsureSchema(ctx, pool)` (consumer DB) on startup. Both support custom table names via `WithTableName(...)` and serialize concurrent starts safely.
+>   - **Migration tool (`golang-migrate`, Flyway, Liquibase):** Apply the SQL files from `pkg/outbox/migrations/*.sql` (`000001` → `000002` → `000003`) and `pkg/consumer/migrations/*.sql`, or pass the embedded filesystems directly via `outbox.Migrations` / `consumer.Migrations` (`"migrations"` subdir, e.g. `iofs.New(outbox.Migrations, "migrations")`).
+> - **Non-Go services / standalone sidecar:** See the [Standalone Relay Sidecar Guide](sidecar.md) for the `outbox_events` insert contract, CLI flags, TLS/SASL env vars, and container setup.
 > - **Topic creation (production default):** `pkg/relay` disables Kafka auto-topic creation by default (`AllowAutoTopicCreation: false`) so misspelled topic names fail loudly instead of silently creating under-replicated topics. Pre-create your topics, or explicitly opt in with `relay.WithAllowAutoTopicCreation(true)` / `--auto-create-topic=true` in local dev.
 > - **Per-aggregate ordering:** Default multi-worker polling (`WorkerCount=4`) provides **best-effort** ordering per aggregate for higher throughput. Enable `relay.WithStrictAggregateOrdering(true)` when strict causal ordering per `(aggregate_type, aggregate_id)` matters more than single-aggregate burst throughput.
 > - **Wire payload format (`json.RawMessage`):** `event.Envelope.Payload` uses `json.RawMessage` (not raw binary `[]byte`) so Kafka messages remain clean, human-readable JSON (e.g., `"payload":{"order_id":"123"}`) instead of base64 text. `Validate()` rejects non-JSON payloads; non-JSON binary codecs (Protobuf, Avro) must wrap bytes in valid JSON or use a custom envelope + `BYTEA` schema + custom `Serializer`.
@@ -153,6 +156,10 @@ import (
 )
 
 func placeOrder(ctx context.Context, pool *pgxpool.Pool, orderID string, amount float64) error {
+	if err := outbox.EnsureSchema(ctx, pool); err != nil {
+		return err
+	}
+
 	writer, err := outbox.NewWriter(pool)
 	if err != nil {
 		return err
@@ -201,6 +208,10 @@ return r.Start(ctx)
 ### Consumer: Deduplicated Event Handling
 
 ```go
+if err := consumer.EnsureSchema(ctx, pool); err != nil {
+	return err
+}
+
 c, err := consumer.New(pool, brokers, "shipping-service", "orders.placed",
 	consumer.WithIgnoreUnknownEvents(true),
 )

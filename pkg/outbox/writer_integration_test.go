@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -500,5 +501,100 @@ func TestWithTableName_CustomTable(t *testing.T) {
 
 	if got := mustQueryInt(t, pool, "SELECT COUNT(*) FROM public.custom_outbox_events WHERE aggregate_id = $1", "ord-custom"); got != 1 {
 		t.Fatalf("expected 1 row in custom_outbox_events, got %d", got)
+	}
+}
+
+func TestEnsureSchema_IdempotentAndUpgradesLegacyTable(t *testing.T) {
+	pool := requirePostgres(t)
+	ctx := context.Background()
+
+	// 1. Fresh default schema + repeated idempotent call.
+	if _, err := pool.Exec(ctx, "DROP TABLE IF EXISTS outbox_events"); err != nil {
+		t.Fatalf("drop outbox_events: %v", err)
+	}
+	if err := outbox.EnsureSchema(ctx, pool); err != nil {
+		t.Fatalf("EnsureSchema fresh: %v", err)
+	}
+	if err := outbox.EnsureSchema(ctx, pool); err != nil {
+		t.Fatalf("EnsureSchema repeat: %v", err)
+	}
+
+	var indexCount int
+	if err := pool.QueryRow(ctx, `
+		SELECT COUNT(*)
+		FROM pg_indexes
+		WHERE schemaname = 'public'
+		  AND tablename = 'outbox_events'
+		  AND indexname IN (
+			'idx_outbox_events_pending',
+			'idx_outbox_events_inflight',
+			'idx_outbox_events_published',
+			'idx_outbox_events_aggregate_active'
+		  )
+	`).Scan(&indexCount); err != nil {
+		t.Fatalf("count outbox indexes: %v", err)
+	}
+	if indexCount != 4 {
+		t.Fatalf("expected 4 canonical outbox indexes, got %d", indexCount)
+	}
+
+	// 2. Upgrade a 000001-only schema cleanly without leaving outdated/duplicate indexes.
+	if _, err := pool.Exec(ctx, "DROP TABLE IF EXISTS outbox_events"); err != nil {
+		t.Fatalf("drop outbox_events for 000001 test: %v", err)
+	}
+	v1SQL, err := outbox.Migrations.ReadFile("migrations/000001_create_outbox_table.up.sql")
+	if err != nil {
+		t.Fatalf("read embedded 000001: %v", err)
+	}
+	if _, err := pool.Exec(ctx, string(v1SQL)); err != nil {
+		t.Fatalf("apply 000001: %v", err)
+	}
+	if err := outbox.EnsureSchema(ctx, pool); err != nil {
+		t.Fatalf("EnsureSchema upgrade from 000001: %v", err)
+	}
+
+	var hasClaimToken bool
+	if err := pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1
+			FROM information_schema.columns
+			WHERE table_schema = 'public'
+			  AND table_name = 'outbox_events'
+			  AND column_name = 'claim_token'
+		)
+	`).Scan(&hasClaimToken); err != nil {
+		t.Fatalf("check claim_token column: %v", err)
+	}
+	if !hasClaimToken {
+		t.Fatal("expected EnsureSchema to add claim_token column")
+	}
+
+	var pendingDef string
+	if err := pool.QueryRow(ctx, `
+		SELECT indexdef FROM pg_indexes
+		WHERE schemaname = 'public' AND tablename = 'outbox_events' AND indexname = 'idx_outbox_events_pending'
+	`).Scan(&pendingDef); err != nil {
+		t.Fatalf("query pending indexdef: %v", err)
+	}
+	if !strings.Contains(strings.ToLower(pendingDef), "include (next_retry_at)") {
+		t.Fatalf("expected upgraded idx_outbox_events_pending with INCLUDE (next_retry_at), got: %s", pendingDef)
+	}
+
+	// 3. Custom schema-qualified table creation and enqueueing.
+	if _, err := pool.Exec(ctx, "DROP TABLE IF EXISTS public.custom_ensure_outbox"); err != nil {
+		t.Fatalf("drop custom_ensure_outbox: %v", err)
+	}
+	if err := outbox.EnsureSchema(ctx, pool, outbox.WithTableName("public.custom_ensure_outbox")); err != nil {
+		t.Fatalf("EnsureSchema custom table: %v", err)
+	}
+	writer := mustNewWriter(t, pool, outbox.WithTableName("public.custom_ensure_outbox"))
+	env := event.New("Order", "ord-ensure-1", "OrderPlaced", []byte(`{"ok":true}`))
+	if err := writer.WithTransaction(ctx, func(tx pgx.Tx) error {
+		return writer.Enqueue(ctx, tx, env)
+	}); err != nil {
+		t.Fatalf("enqueue into custom_ensure_outbox: %v", err)
+	}
+	if got := mustQueryInt(t, pool, "SELECT COUNT(*) FROM public.custom_ensure_outbox WHERE aggregate_id = $1", "ord-ensure-1"); got != 1 {
+		t.Fatalf("expected 1 row in custom_ensure_outbox, got %d", got)
 	}
 }

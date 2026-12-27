@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/segmentio/kafka-go"
 
 	"github.com/Ayush4958/dualguard/pkg/event"
@@ -642,5 +644,43 @@ func TestRegister_RejectsInvalidInputs(t *testing.T) {
 	}
 	if err := c.Register("OrderPlaced", nil); err == nil {
 		t.Fatal("expected error for nil handler")
+	}
+}
+
+func TestMigrations_AndEnsureSchemaGuards(t *testing.T) {
+	entries, err := fs.ReadDir(Migrations, "migrations")
+	if err != nil {
+		t.Fatalf("read embedded consumer migrations dir: %v", err)
+	}
+	want := map[string]bool{
+		"000001_create_idempotency_keys.up.sql":   false,
+		"000001_create_idempotency_keys.down.sql": false,
+	}
+	for _, e := range entries {
+		if _, ok := want[e.Name()]; ok {
+			want[e.Name()] = true
+		}
+	}
+	for name, found := range want {
+		if !found {
+			t.Fatalf("missing embedded consumer migration file %q", name)
+		}
+	}
+
+	ctx := context.Background()
+	if err := EnsureSchema(ctx, nil); err == nil || !strings.Contains(err.Error(), "pool is nil") {
+		t.Fatalf("expected nil pool error, got: %v", err)
+	}
+	nonNilPool := &pgxpool.Pool{}
+	if err := EnsureSchema(ctx, nonNilPool, WithTableName("a.b.c")); err == nil || !strings.Contains(err.Error(), "invalid table name") {
+		t.Fatalf("expected invalid table name error, got: %v", err)
+	}
+	if err := EnsureSchema(ctx, nonNilPool, WithDedupWindow(0)); err == nil || !strings.Contains(err.Error(), "dedup window") {
+		t.Fatalf("expected validation error, got: %v", err)
+	}
+
+	longIdx := consumerIndexName("custom_very_long_service_specific_idempotency_keys_table_exceeding_limit")
+	if len(longIdx) > 63 {
+		t.Fatalf("expected bounded Postgres index <= 63 bytes, got %d (%q)", len(longIdx), longIdx)
 	}
 }

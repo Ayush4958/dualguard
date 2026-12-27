@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
 	"net/http"
@@ -97,5 +98,55 @@ func TestRelayCLIHelpers(t *testing.T) {
 	}
 	if got := envDurationOr("TEST_RELAY_DUR", time.Second); got != 250*time.Millisecond {
 		t.Fatalf("envDurationOr=%s", got)
+	}
+
+	t.Setenv("TEST_RELAY_BOOL_TRUE", "true")
+	t.Setenv("TEST_RELAY_BOOL_ONE", "1")
+	t.Setenv("TEST_RELAY_BOOL_BAD", "notabool")
+	if !envBoolOr("TEST_RELAY_BOOL_TRUE", false) || !envBoolOr("TEST_RELAY_BOOL_ONE", false) {
+		t.Fatal("expected envBoolOr to parse true and 1")
+	}
+	if envBoolOr("TEST_RELAY_BOOL_BAD", true) != true {
+		t.Fatal("expected envBoolOr invalid value to keep fallback")
+	}
+}
+
+func TestBuildKafkaTransport(t *testing.T) {
+	tr, err := buildKafkaTransport(false, "", "", "")
+	if err != nil || tr != nil {
+		t.Fatalf("expected (nil, nil) when TLS/SASL disabled, got tr=%v err=%v", tr, err)
+	}
+
+	tr, err = buildKafkaTransport(true, "scram-sha-256", "alice", "secret")
+	if err != nil || tr == nil || tr.TLS == nil || tr.TLS.MinVersion != tls.VersionTLS12 || tr.SASL == nil {
+		t.Fatalf("expected TLS 1.2 + SCRAM-SHA-256 transport, got tr=%#v err=%v", tr, err)
+	}
+
+	tr, err = buildKafkaTransport(false, "PLAIN", "bob", "pw")
+	if err != nil || tr == nil || tr.TLS != nil || tr.SASL == nil {
+		t.Fatalf("expected SASL_PLAINTEXT transport, got tr=%#v err=%v", tr, err)
+	}
+
+	tr, err = buildKafkaTransport(false, "SCRAM-SHA-512", "bob", "pw")
+	if err != nil || tr == nil || tr.SASL == nil {
+		t.Fatalf("expected SCRAM-SHA-512 transport, got tr=%#v err=%v", tr, err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		mech string
+		user string
+		pass string
+	}{
+		{"creds without mechanism", "", "user", "pass"},
+		{"missing password", "PLAIN", "user", ""},
+		{"missing username", "SCRAM-SHA-256", " ", "pass"},
+		{"unsupported mechanism", "GSSAPI", "user", "pass"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := buildKafkaTransport(true, tc.mech, tc.user, tc.pass); err == nil {
+				t.Fatalf("expected error for %s", tc.name)
+			}
+		})
 	}
 }

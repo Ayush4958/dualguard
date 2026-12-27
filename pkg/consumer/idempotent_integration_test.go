@@ -583,3 +583,45 @@ func TestDedupStore_PruneExpired(t *testing.T) {
 		t.Fatalf("expected 2 active keys remaining, got %d", remaining)
 	}
 }
+
+func TestConsumer_EnsureSchema(t *testing.T) {
+	pool, _ := requireInfra(t)
+	ctx := context.Background()
+
+	// Default table idempotent bootstrap + repeat call.
+	if _, err := pool.Exec(ctx, "DROP TABLE IF EXISTS idempotency_keys"); err != nil {
+		t.Fatalf("drop idempotency_keys: %v", err)
+	}
+	if err := consumer.EnsureSchema(ctx, pool); err != nil {
+		t.Fatalf("EnsureSchema fresh: %v", err)
+	}
+	if err := consumer.EnsureSchema(ctx, pool); err != nil {
+		t.Fatalf("EnsureSchema repeat: %v", err)
+	}
+
+	// Custom schema-qualified table + DedupStore claim check.
+	if _, err := pool.Exec(ctx, "DROP TABLE IF EXISTS public.custom_idempotency_keys"); err != nil {
+		t.Fatalf("drop custom_idempotency_keys: %v", err)
+	}
+	if err := consumer.EnsureSchema(ctx, pool, consumer.WithTableName("public.custom_idempotency_keys")); err != nil {
+		t.Fatalf("EnsureSchema custom table: %v", err)
+	}
+
+	store, err := consumer.NewDedupStore(pool, consumer.WithTableName("public.custom_idempotency_keys"))
+	if err != nil {
+		t.Fatalf("NewDedupStore custom: %v", err)
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("Begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	claimed, err := store.Claim(ctx, tx, "evt-custom-1", "custom:OrderPlaced", time.Now().UTC().Add(time.Hour))
+	if err != nil || !claimed {
+		t.Fatalf("Claim on custom table failed: claimed=%v err=%v", claimed, err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("Commit: %v", err)
+	}
+}

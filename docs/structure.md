@@ -4,7 +4,8 @@
 dualguard/
 ├── .github/
 │   └── workflows/
-│       └── ci.yml
+│       ├── ci.yml
+│       └── release.yml
 ├── .gitignore
 ├── LICENSE
 ├── Makefile
@@ -87,6 +88,7 @@ dualguard/
 │   ├── quickstart.md
 │   ├── roadmap.md
 │   ├── scalability.md
+│   ├── sidecar.md
 │   ├── structure.md
 │   ├── tech-stack.md
 │   └── phases/
@@ -125,10 +127,12 @@ dualguard/
 │   │   │   ├── 000001_create_idempotency_keys.down.sql
 │   │   │   └── 000001_create_idempotency_keys.up.sql
 │   │   ├── dedup_store.go
+│   │   ├── example_test.go
 │   │   ├── handler.go
 │   │   ├── idempotent.go
 │   │   ├── idempotent_integration_test.go
 │   │   ├── idempotent_unit_test.go
+│   │   ├── migrations.go
 │   │   ├── observer.go
 │   │   ├── options.go
 │   │   └── trace.go
@@ -144,6 +148,8 @@ dualguard/
 │   │   │   ├── 000002_add_relay_columns_and_indexes.up.sql
 │   │   │   ├── 000003_add_claim_token_and_indexes.down.sql
 │   │   │   └── 000003_add_claim_token_and_indexes.up.sql
+│   │   ├── example_test.go
+│   │   ├── migrations.go
 │   │   ├── options.go
 │   │   ├── trace.go
 │   │   ├── writer.go
@@ -151,6 +157,7 @@ dualguard/
 │   │   └── writer_unit_test.go
 │   └── relay/
 │       ├── cleaner.go
+│       ├── example_test.go
 │       ├── marker.go
 │       ├── observer.go
 │       ├── options.go
@@ -180,6 +187,7 @@ dualguard/
 | `README.md` | Markdown Documentation | Project overview, current phase status, quickstart, and usage examples. |
 | `LICENSE` | Plain Text | MIT open-source license. |
 | `.github/workflows/ci.yml` | GitHub Actions YAML | Automated build, `-race` unit tests, and Testcontainers integration CI. |
+| `.github/workflows/release.yml` | GitHub Actions YAML | Tag-triggered (`v*`) multi-arch GHCR container build and release verification for `cmd/relay`. |
 | `.gitignore` | Git Config | Ignores local bin outputs, test cache, and transient benchmark files. |
 
 ---
@@ -194,6 +202,8 @@ Exported packages designed for external import.
 | `pkg/outbox/writer.go` | Go Source | Fail-fast outbox enlistment API (`NewWriter` returning `(Writer, error)`, `WithTransaction`, `Enqueue`). |
 | `pkg/outbox/trace.go` | Go Source | Clones caller headers and injects active W3C `traceparent` context cleanly before JSONB write. |
 | `pkg/outbox/options.go` | Go Source | Configuration types (table name, batch limits, poll timeouts). |
+| `pkg/outbox/migrations.go` | Go Source | Embeds `Migrations` (`embed.FS`) and exposes idempotent `EnsureSchema(ctx, pool, opts...)`. |
+| `pkg/outbox/example_test.go` | Go Source | Compile-verified GoDoc examples for `EnsureSchema` and `WithTransaction`/`Enqueue`. |
 | `pkg/outbox/writer_unit_test.go` | Go Source | Fast unit tests checking validation, defaults, and guard conditions (no Docker). |
 | `pkg/outbox/writer_integration_test.go` | Go Source (`//go:build integration`) | Containerized PostgreSQL integration tests proving atomic commit and rollback. |
 | `pkg/outbox/migrations/*.sql` | Raw SQL | Versioned DDL migrations defining `outbox_events` and index optimization. |
@@ -203,6 +213,8 @@ Exported packages designed for external import.
 | `pkg/consumer/dedup_store.go` | Go Source | PostgreSQL deduplication store (`INSERT ... ON CONFLICT DO NOTHING` + `PruneExpired`). |
 | `pkg/consumer/handler.go` | Go Source | User business logic (`HandlerFunc`) and poison-pill (`DeadLetterHandler`) signatures. |
 | `pkg/consumer/options.go` | Go Source | Consumer config, validation, functional options, and SQL identifier sanitization. |
+| `pkg/consumer/migrations.go` | Go Source | Embeds `Migrations` (`embed.FS`) and exposes idempotent `EnsureSchema(ctx, pool, opts...)`. |
+| `pkg/consumer/example_test.go` | Go Source | Compile-verified GoDoc example for `EnsureSchema`, `consumer.New`, and `Register`. |
 | `pkg/consumer/idempotent_unit_test.go` | Go Source | Fast unit tests covering deduplication, rollback, retry, unknown events, and DLQ (no Docker). |
 | `pkg/consumer/idempotent_integration_test.go` | Go Source (`//go:build integration`) | Containerized Postgres + Kafka tests (E2E Phase 1→2→3, duplicate race, rollback recovery). |
 | `pkg/consumer/migrations/*.sql` | Raw SQL | Versioned DDL creating `idempotency_keys` (`(key, handler_name)` PK) and expiration index. |
@@ -214,6 +226,7 @@ Exported packages designed for external import.
 | `pkg/relay/marker.go` | Go Source | Updates outbox rows to `PUBLISHED`, schedules exponential backoff retries, or marks `FAILED`. |
 | `pkg/relay/cleaner.go` | Go Source | Bounded-batch background sweeper purging expired `PUBLISHED` rows. |
 | `pkg/relay/relay.go` | Go Source | Master coordinator managing worker pool, reaper, cleaner, and graceful shutdown. |
+| `pkg/relay/example_test.go` | Go Source | Compile-verified GoDoc examples for `relay.New` and `WithStrictAggregateOrdering`. |
 | `pkg/relay/relay_unit_test.go` | Go Source | Fast unit tests for config, backoff math, partial batch errors, and shutdown (no Docker). |
 | `pkg/relay/relay_integration_test.go` | Go Source (`//go:build integration`) | Containerized Postgres + Kafka tests (E2E, 8-worker concurrency, ordering, crash recovery, compaction). |
 
@@ -293,6 +306,7 @@ Automated verification suite.
 |---|---|---|
 | `docs/intro.md` | Markdown | Problem statement, DualGuard solution, and competitive differentiators. |
 | `docs/quickstart.md` | Markdown | Prerequisites, Docker/observability quickstart, chaos/benchmark commands, and Go API examples. |
+| `docs/sidecar.md` | Markdown | Standalone `cmd/relay` sidecar guide, PostgreSQL `outbox_events` insert contract, wire schema, and TLS/SASL flags. |
 | `docs/tech-stack.md` | Markdown | Technology matrix, rejected alternatives, and architectural justification. |
 | `docs/prd.md` | Markdown | Product requirements, functional/non-functional criteria, acceptance metrics. |
 | `docs/roadmap.md` | Markdown | Sequential 6-phase development milestones and deliverables. |

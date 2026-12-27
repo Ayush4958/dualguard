@@ -25,9 +25,22 @@ DualGuard eliminates dual-writes by staging events inside the **exact same Postg
 
 ---
 
+## Install
+
+- **Go SDK (`Go 1.26+`, PostgreSQL + `pgx/v5`, Kafka + `segmentio/kafka-go`):**
+  ```bash
+  # Pin main commit pre-release, or @v0.1.0 once tagged
+  go get github.com/Ayush4958/dualguard@main
+  ```
+  Bootstrap schemas with `outbox.EnsureSchema` / `consumer.EnsureSchema` or the embedded `outbox.Migrations` / `consumer.Migrations` SQL files—see [Quickstart & API Usage](docs/quickstart.md#5-library-usage-pkgevent-pkgoutbox-pkgrelay-pkgconsumer).
+- **Standalone Sidecar / Non-Go Services:** Run `cmd/relay` (or the `ghcr.io/ayush4958/dualguard-relay` container image on tagged releases) alongside your PostgreSQL `outbox_events` inserts—see the [Standalone Relay Sidecar Guide](docs/sidecar.md).
+
+---
+
 ## Architecture & Documentation
 
 - [Quickstart & API Usage](docs/quickstart.md)
+- [Standalone Relay Sidecar Guide](docs/sidecar.md)
 - [Project Overview & Differentiators](docs/intro.md)
 - [Tech Stack & Trade-Off Analysis](docs/tech-stack.md)
 - [High-Scale Evolution & Bottlenecks](docs/scalability.md)
