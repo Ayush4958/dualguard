@@ -120,7 +120,7 @@ flowchart TD
 
 ## 4. Measured Phase 6 Benchmarks (`make bench`)
 
-Executed inside WSL2 Docker against isolated `postgres:16-alpine` and `apache/kafka:3.8.1` containers (`go test -tags=integration -run=^$ -bench=. -benchtime=10s -v ./benchmarks/...` on AMD Ryzen 3 7320U, Linux amd64):
+Executed inside WSL2 Docker against isolated `postgres:16-alpine` and `apache/kafka:3.8.1` containers (`cd apps && go test -tags=integration -run=^$ -bench=. -benchtime=10s -v ./benchmarks/...` on AMD Ryzen 3 7320U, Linux amd64):
 
 | Benchmark | Sample Count (`b.N`) | Measured Performance | Notes |
 |---|---|---|---|

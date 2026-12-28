@@ -24,3 +24,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Chaos baseline report clarity (Phase C):** Annotated naive baseline `STATUS: FAILED` reports with `— expected for naive baseline` while preserving the `FAILED` marker for automated assertions.
 - **Telemetry tracer scope stability (Phase C):** Documented `"dualguard/relay"` and `"dualguard/consumer"` as stable OpenTelemetry instrumentation scope names.
 - **Embedded migrations in integration/benchmark harnesses (Phase C):** Switched `apps/integration/*` and `apps/benchmarks` to read SQL from `outbox.Migrations` and `consumer.Migrations` instead of relative filesystem paths.
+
+### Fixed
+- **Toxiproxy admin client `EOF` race (`apps/chaos/harness`):** Replaced `toxiproxy/v2/client`'s default keep-alive `http.Client` (whose `90s` idle timeout exceeded the Toxiproxy server's `60s` `IdleTimeout` and leaked non-2xx response bodies) with a dedicated `DisableKeepAlives: true` client, explicit body draining/closing, and bounded `EOF` retry (`DELETE` + `POST` on `replaceToxic`).

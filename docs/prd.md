@@ -4,8 +4,8 @@
 
 DualGuard is a Go-based distributed consistency engine composed of:
 1. **A lightweight library (`pkg/`)** implementing the Transactional Outbox and Idempotent Consumer patterns.
-2. **A chaos test suite (`chaos/`)** that injects infrastructure failures and programmatically audits data consistency.
-3. **A reference implementation (`demo/`)** contrasting naive dual-write failures against outbox resilience.
+2. **A chaos test suite (`apps/chaos/`)** that injects infrastructure failures and programmatically audits data consistency.
+3. **A reference implementation (`apps/demo/`)** contrasting naive dual-write failures against outbox resilience.
 
 ---
 
@@ -30,10 +30,10 @@ DualGuard is a Go-based distributed consistency engine composed of:
 
 ### FR-1: Transactional Outbox Writer (`pkg/outbox`)
 - **FR-1.1:** Must expose a transactional boundary API accepting a `pgx.Tx` to commit domain records and outbox events in a single atomic SQL transaction.
-- **FR-1.2:** Must serialize event payloads into JSON/binary envelopes containing: `id` (UUIDv7/ULID), `aggregate_type`, `aggregate_id`, `event_type`, `payload`, `headers`, and `created_at`.
+- **FR-1.2:** Must serialize event payloads into JSON envelopes (`json.RawMessage` payload) containing: `id` (UUIDv7), `aggregate_type`, `aggregate_id`, `event_type`, `payload`, `headers`, and `created_at`.
 - **FR-1.3:** Outbox schema must include indexing on dispatch status (`status = 'PENDING'`) and timestamp to support sub-millisecond polling queries.
 
-### FR-2: Polling Relay / Dispatcher (`internal/relay`)
+### FR-2: Polling Relay / Dispatcher (`pkg/relay`)
 - **FR-2.1:** Must query pending records using `SELECT ... FOR UPDATE SKIP LOCKED` to allow multiple concurrent relay instances without row contention.
 - **FR-2.2:** Must publish events to designated Kafka topics partitioned deterministically by `aggregate_id`.
 - **FR-2.3:** Must mark rows as `PUBLISHED` (or update processed timestamps) immediately upon receiving broker ACK.
@@ -44,7 +44,7 @@ DualGuard is a Go-based distributed consistency engine composed of:
 - **FR-3.2:** Must execute user-provided business handlers within a transaction that simultaneously records the processed message ID.
 - **FR-3.3:** Must silently drop or acknowledge duplicate messages without re-executing consumer side-effects.
 
-### FR-4: Chaos Testing Harness (`chaos/`)
+### FR-4: Chaos Testing Harness (`apps/chaos/`)
 - **FR-4.1:** Must orchestrate failure scenarios using Toxiproxy:
   - Abrupt producer process termination mid-transaction vs. post-commit.
   - Complete broker outage (TCP reset/drop) during active dispatch.
@@ -52,7 +52,7 @@ DualGuard is a Go-based distributed consistency engine composed of:
   - Relay worker crash prior to marking outbox rows as published.
 - **FR-4.2:** Must run identical chaos tests against both the **Naive Dual-Write** and **DualGuard Outbox** targets.
 
-### FR-5: Consistency Auditor (`chaos/auditor`)
+### FR-5: Consistency Auditor (`apps/chaos/auditor`)
 - **FR-5.1:** Must extract total committed business records, total outbox rows, total Kafka messages published, and total consumer executions.
 - **FR-5.2:** Must output an execution balance sheet:
   $$\text{Discrepancy} = \text{Committed DB Records} - \text{Unique Consumer Executions}$$

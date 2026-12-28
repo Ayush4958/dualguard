@@ -252,7 +252,7 @@ Exported packages designed for external import via `github.com/Ayush4958/dualgua
 | `apps/demo/naive/*` | Go Binary Entry / Tests | Broken sequential dual-write baseline (`:8082`) with `CHAOS_DELAY_MS`, `CHAOS_CRASH_EVERY_N`, and `CHAOS_DROP_RATE` fault hooks. |
 | `apps/demo/order-service/*` | Go Binary Entry / Handlers | Resilient producer HTTP API (`:8081`) inserting orders and outbox records atomically with embedded `pkg/relay`. |
 | `apps/demo/shipping-service/*` | Go Binary Entry / Handlers | Resilient consumer service (`:8083`) processing shipments via `pkg/consumer` deduplication. |
-| `apps/chaos/harness/*` | Go Source | Toxiproxy v2 client, subprocess `SIGKILL` lifecycle controller, and Kafka inspector. |
+| `apps/chaos/harness/*` | Go Source | Direct `net/http` Toxiproxy admin controller (`DisableKeepAlives: true` + EOF retry), subprocess `SIGKILL` lifecycle controller, and Kafka inspector. |
 | `apps/chaos/scenarios/*_test.go` | Go Integration Tests | Five side-by-side failure scenarios comparing Naive Dual-Write divergence vs. DualGuard zero-loss recovery. |
 | `apps/chaos/auditor/*` | Go Source | Mode-aware, set-exact reconciliation engine and report writer (`apps/chaos/results/`). |
 | `apps/benchmarks/*` | Go Benchmark (`//go:build integration`) | Containerized `Batch50/100/500` throughput and `p50`/`p95`/`p99` latency benchmarks. |

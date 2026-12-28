@@ -43,7 +43,7 @@ Most existing outbox implementations stop at application code or abstract blog p
 
 | Dimension | Conventional Ecosystem / Tutorials | DualGuard |
 |---|---|---|
-| **Ecosystem Focus** | Heavily concentrated in Java (`Debezium`, `Eventuate`) and .NET (`MassTransit`, `CAP`). Go implementations are fragmented and unmaintained. | Native, zero-CGo Go 1.22+ library with idiomatic context propagation and minimal API surface. |
+| **Ecosystem Focus** | Heavily concentrated in Java (`Debezium`, `Eventuate`) and .NET (`MassTransit`, `CAP`). Go implementations are fragmented and unmaintained. | Native, zero-CGo Go 1.26+ library with idiomatic context propagation and minimal API surface. |
 | **Verification Strategy** | "Trust the pattern" — unit tests with mocked databases and mocks of Kafka. | **Live Chaos Testing Harness:** Runs real PostgreSQL and Kafka instances; injects network partitions, process kills, and TCP resets. |
 | **Baseline Proof** | Assumes the failure mode is obvious. | Ships an identical **Naive Dual-Write implementation** subjected to the same chaos tests, proving event loss in production metrics side-by-side. |
 | **Auditing & Metrics** | Passive log output. | Automated **Consistency Auditor** generating deterministic reconciliations (Events Committed vs. Events Outboxed vs. Events Processed vs. Duplicates Trapped). |

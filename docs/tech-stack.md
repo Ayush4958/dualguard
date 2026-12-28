@@ -4,7 +4,7 @@
 
 | Layer | Selected Technology | Primary Alternatives Considered |
 |---|---|---|
-| **Core Language** | **Go (1.22+)** | Rust, Java, Python |
+| **Core Language** | **Go (1.26+)** | Rust, Java, Python |
 | **Primary Datastore** | **PostgreSQL 16** | MySQL 8, MongoDB, DynamoDB |
 | **PostgreSQL Driver** | **`jackc/pgx/v5`** | `database/sql` + `lib/pq`, `gorm` |
 | **Message Broker** | **Apache Kafka 3.x** | RabbitMQ, Redis Streams, AWS SQS |
@@ -17,7 +17,7 @@
 
 ## 2. In-Depth Component Analysis & Trade-Offs
 
-### 2.1 Language: Go (1.22+)
+### 2.1 Language: Go (1.26+)
 * **Why Go:**
   - **Concurrency Primitives:** Relays and consumers require long-running loops, background goroutines, and cancellation handling via `context.Context`. Go's runtime scheduler handles thousands of lightweight concurrent routines with low overhead.
   - **Cloud-Native Dominance:** The primary target positions (Distributed Systems, Infrastructure, Core Backend) rely heavily on Go (Docker, Kubernetes, CockroachDB, HashiCorp stack).
