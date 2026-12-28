@@ -184,3 +184,94 @@ func TestKafkaInspector_GuardChecks(t *testing.T) {
 		t.Fatal("expected empty brokers error")
 	}
 }
+
+func TestProxyController_NoKeepAliveAndEOFRetry(t *testing.T) {
+	var (
+		mu       sync.Mutex
+		addCalls int
+		toxics   = make(map[string]toxiproxy.Toxic)
+		notClose int
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		if !r.Close {
+			notClose++
+		}
+		mu.Unlock()
+
+		switch {
+		case r.URL.Path == "/proxies/kafka-proxy" && r.Method == http.MethodGet:
+			_ = json.NewEncoder(w).Encode(toxiproxy.Proxy{Name: "kafka-proxy", Enabled: true})
+		case r.URL.Path == "/proxies/kafka-proxy" && r.Method == http.MethodDelete:
+			w.WriteHeader(http.StatusNoContent)
+		case r.URL.Path == "/proxies" && r.Method == http.MethodPost:
+			var p toxiproxy.Proxy
+			_ = json.NewDecoder(r.Body).Decode(&p)
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(p)
+		case r.URL.Path == "/proxies/kafka-proxy/toxics/latency_spike" && r.Method == http.MethodDelete:
+			mu.Lock()
+			_, existed := toxics["latency_spike"]
+			delete(toxics, "latency_spike")
+			mu.Unlock()
+			if !existed {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"error":"toxic not found","status":404}`))
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		case r.URL.Path == "/proxies/kafka-proxy/toxics" && r.Method == http.MethodPost:
+			var tx toxiproxy.Toxic
+			_ = json.NewDecoder(r.Body).Decode(&tx)
+			mu.Lock()
+			addCalls++
+			callNum := addCalls
+			// Simulate server accepting the write or closing mid-response with raw EOF on attempt 1.
+			toxics[tx.Name] = tx
+			mu.Unlock()
+			if callNum == 1 {
+				hj, ok := w.(http.Hijacker)
+				if !ok {
+					http.Error(w, "hijack unsupported", http.StatusInternalServerError)
+					return
+				}
+				conn, _, err := hj.Hijack()
+				if err != nil {
+					http.Error(w, err.Error(), http.StatusInternalServerError)
+					return
+				}
+				_ = conn.Close()
+				return
+			}
+			_ = json.NewEncoder(w).Encode(tx)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	pc, err := NewProxyController(srv.URL)
+	if err != nil {
+		t.Fatalf("NewProxyController: %v", err)
+	}
+	cp, err := pc.EnsureProxy("kafka-proxy", "0.0.0.0:19092", "kafka:29092")
+	if err != nil {
+		t.Fatalf("EnsureProxy: %v", err)
+	}
+	if err := cp.InjectLatencySpike(80, 20, 1.0); err != nil {
+		t.Fatalf("InjectLatencySpike should recover from transient EOF: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if notClose != 0 {
+		t.Fatalf("expected all requests to disable keep-alive (r.Close=true), got %d keep-alive requests", notClose)
+	}
+	if addCalls != 2 {
+		t.Fatalf("expected exactly 2 POST /toxics attempts (1 EOF + 1 retry), got %d", addCalls)
+	}
+	if _, ok := toxics["latency_spike"]; !ok {
+		t.Fatal("expected latency_spike toxic registered after retry")
+	}
+}
